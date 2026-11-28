@@ -1,12 +1,12 @@
 // Điều phối phương tiện giữa các Hub (Figma Operations_Redistribution_Screen 112:330)
 import { useState } from 'react'
-import { ArrowRight, Check, X } from 'lucide-react'
+import { Check, X } from 'lucide-react'
 import { useMobilityStore } from '../../../store/useMobilityStore'
 import { DISPATCH_RULES, dispatchEta, isDispatchEligible, type CreateDispatchResult } from '../../../store/chargingSlice'
-import { HUB_ALERT_UTILIZATION, hubFreeSlots, hubUtilization } from '../../../store/storeUtils'
+import { hubFreeSlots, hubUtilization, nextCode } from '../../../store/storeUtils'
 import { Button, Card, CardTitle, DetailRow, KpiCard, Notice, PageHeader, Pill, SmallLabel, inputClass, tableHeadClass } from '../../../components/shared/ui'
 import { formatTime } from '../../../lib/format'
-import { hubName, vehicleTypeLabel } from '../../../lib/labels'
+import { hubName } from '../../../lib/labels'
 import { useNow } from '../../../lib/useNow'
 
 const createError = (result: Exclude<CreateDispatchResult, { ok: true }>) => {
@@ -35,7 +35,6 @@ export default function DispatchPage() {
   const [picked, setPicked] = useState<string[]>([])
   const [message, setMessage] = useState<{ tone: 'success' | 'danger'; text: string }>()
 
-  const source = hubs.find((hub) => hub.hubId === sourceId)
   const destination = hubs.find((hub) => hub.hubId === destinationId)
   const eligible = vehicles.filter((vehicle) => vehicle.hubId === sourceId && isDispatchEligible(vehicle, now)).sort((a, b) => b.battery - a.battery)
   const chosen = picked.filter((id) => eligible.some((vehicle) => vehicle.vehicleId === id))
@@ -49,6 +48,11 @@ export default function DispatchPage() {
   ]
   const running = orders.filter((order) => order.status === 'IN_PROGRESS')
   const finished = orders.filter((order) => order.status !== 'IN_PROGRESS').slice(-5).reverse()
+  const readyAtSource = vehicles.filter((vehicle) => vehicle.hubId === sourceId && vehicle.status === 'AVAILABLE').length
+  const readyAtDestination = vehicles.filter((vehicle) => vehicle.hubId === destinationId && vehicle.status === 'AVAILABLE').length
+  const routeReady = checks.filter((check) => check !== checks[1]).every((check) => check.ok)
+  const draftCode = nextCode('DSP', orders.map((order) => order.orderId), now)
+  const hubLabel = (id: string) => `${id} · ${hubName(hubs, id)}`
 
   const changeSource = (id: string) => { setSourceId(id); setPicked([]); setMessage(undefined) }
   const toggle = (id: string) => setPicked((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])
@@ -59,40 +63,40 @@ export default function DispatchPage() {
   }
 
   return <div className="space-y-6">
-    <PageHeader now={now} clockSuffix="Làm mới mỗi 5s" eyebrow="Quản lý tài nguyên / Điều phối" title="Điều phối phương tiện giữa các Hub"
-      subtitle="Chọn Hub nguồn, Hub đích và các xe đủ điều kiện. Hệ thống kiểm tra lại dữ liệu thật trước khi tạo lệnh." />
+    <PageHeader now={now} clockSuffix="Làm mới mỗi 5s" eyebrow="Điều phối thực tế · RES-02" title="Điều phối phương tiện giữa các Hub"
+      subtitle="Chọn Hub nguồn, Hub đích và các xe đủ điều kiện để tạo lệnh điều phối thực tế." />
 
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <KpiCard label="Lệnh đang chạy" value={running.length} hint={`${running.reduce((sum, order) => sum + order.vehicleIds.length, 0)} xe đang trên đường`} hintTone="info" />
-      <KpiCard label="Hub vượt ngưỡng" value={hubs.filter((hub) => hubUtilization(hub) >= HUB_ALERT_UTILIZATION).length} hint={`Mức sử dụng ≥ ${HUB_ALERT_UTILIZATION}%`} hintTone="warn" />
-      <KpiCard label="Xe đủ điều kiện tại nguồn" value={eligible.length} hint={`Tối đa điều được ${maxMovable} xe`} hintTone="neutral" />
-      <KpiCard label="Thời gian di chuyển" value={`${DISPATCH_RULES.travelMinutes} phút`} hint="Ước tính mỗi lệnh" hintTone="neutral" />
+      <KpiCard label={`Xe sẵn sàng tại ${sourceId}`} value={readyAtSource} hint="Đủ điều kiện để xem xét điều phối" hintTone="neutral" />
+      <KpiCard label={`Chỗ trống tại ${destinationId}`} value={destinationFree} hint={`Xe khả dụng hiện tại: ${readyAtDestination}`} hintTone="neutral" />
+      <KpiCard label="Xe đủ điều kiện" value={eligible.length} hint={`Pin trên 20% · Không có đặt trước · tối đa điều ${maxMovable} xe`} hintTone="neutral" />
+      <KpiCard label="Lệnh chờ xác nhận" value={running.length} hint={running.length ? `${running.reduce((sum, order) => sum + order.vehicleIds.length, 0)} xe đang trên đường` : 'Chưa có điều phối nào được gửi'} hintTone="neutral" />
     </div>
+
+    <Card className="grid items-end gap-4 md:grid-cols-[1fr_1fr_1fr_auto]">
+      <label className="text-[11px] font-semibold uppercase text-[#5f716c]">Hub nguồn<select value={sourceId} onChange={(event) => changeSource(event.target.value)} className={`${inputClass} mt-2 font-semibold normal-case`}>{hubs.map((hub) => <option key={hub.hubId} value={hub.hubId}>{hubLabel(hub.hubId)} · {hubUtilization(hub)}%</option>)}</select></label>
+      <label className="text-[11px] font-semibold uppercase text-[#5f716c]">Hub đích<select value={destinationId} onChange={(event) => { setDestinationId(event.target.value); setMessage(undefined) }} className={`${inputClass} mt-2 font-semibold normal-case`}>{hubs.map((hub) => <option key={hub.hubId} value={hub.hubId}>{hubLabel(hub.hubId)} · còn {hubFreeSlots(hub)} chỗ</option>)}</select></label>
+      <div><SmallLabel>Tuyến dự kiến</SmallLabel><p className="mt-2 py-2.5 text-sm font-semibold text-[#17332f]">{sourceId} → {destinationId} · khoảng {DISPATCH_RULES.travelMinutes} phút</p></div>
+      <Pill tone={routeReady ? 'success' : 'warn'} className="mb-2 uppercase">{routeReady ? 'Đã kiểm tra điều kiện' : 'Chưa đạt điều kiện'}</Pill>
+    </Card>
 
     {message && <Notice tone={message.tone} title={message.text} />}
 
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_400px]">
       <div className="min-w-0 space-y-6">
         <Card>
-          <CardTitle title="Thiết lập điều phối" />
-          <div className="grid items-end gap-3 sm:grid-cols-[1fr_auto_1fr]">
-            <label className="text-xs text-[#5f716c]">Hub nguồn<select value={sourceId} onChange={(event) => changeSource(event.target.value)} className={`${inputClass} mt-1`}>{hubs.map((hub) => <option key={hub.hubId} value={hub.hubId}>{hub.name} · {hubUtilization(hub)}%</option>)}</select></label>
-            <ArrowRight size={18} className="mb-3 hidden text-[#5f716c] sm:block" />
-            <label className="text-xs text-[#5f716c]">Hub đích<select value={destinationId} onChange={(event) => { setDestinationId(event.target.value); setMessage(undefined) }} className={`${inputClass} mt-1`}>{hubs.map((hub) => <option key={hub.hubId} value={hub.hubId}>{hub.name} · còn {hubFreeSlots(hub)} chỗ</option>)}</select></label>
-          </div>
-        </Card>
-
-        <Card>
-          <CardTitle title="Xe đủ điều kiện tại Hub nguồn" subtitle={`Sẵn sàng, pin trên 20%, heartbeat còn hiệu lực · ${source?.name ?? ''}`}
+          <CardTitle title="Chọn phương tiện điều phối" subtitle="Chỉ hiện xe Sẵn sàng, pin >20%, không có đặt trước hoặc phiên sử dụng."
             action={eligible.length > 0 && <button type="button" onClick={() => setPicked(eligible.slice(0, maxMovable).map((vehicle) => vehicle.vehicleId))} className="text-sm font-semibold text-[#087f6a] hover:underline">Chọn tối đa ({maxMovable})</button>} />
           {eligible.length === 0 ? <p className="text-sm text-[#5f716c]">Hub này không có xe đủ điều kiện.</p> :
-            <div className="overflow-x-auto"><table className="w-full min-w-[480px] text-sm">
-              <thead className={tableHeadClass}><tr><th className="rounded-l-lg px-3 py-3">Chọn</th><th>Mã xe</th><th>Loại</th><th className="rounded-r-lg">Pin</th></tr></thead>
+            <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-sm">
+              <thead className={tableHeadClass}><tr><th className="rounded-l-lg px-3 py-3">Chọn</th><th>Phương tiện</th><th>Pin</th><th>Hub hiện tại</th><th className="rounded-r-lg">Điều kiện</th></tr></thead>
               <tbody>{eligible.map((vehicle) => <tr key={vehicle.vehicleId} onClick={() => toggle(vehicle.vehicleId)} className={`cursor-pointer border-b border-[#e4ece9] last:border-0 ${chosen.includes(vehicle.vehicleId) ? 'bg-[#e6f4ef]' : 'hover:bg-[#f9fbfa]'}`}>
                 <td className="px-3 py-3"><input type="checkbox" readOnly checked={chosen.includes(vehicle.vehicleId)} aria-label={`Chọn ${vehicle.vehicleId}`} className="h-4 w-4 accent-[#087f6a]" /></td>
-                <td className="font-semibold">{vehicle.vehicleId}</td><td className="text-[#5f716c]">{vehicleTypeLabel(vehicle)}</td><td className="font-semibold">{vehicle.battery}%</td>
+                <td className="font-semibold">{vehicle.vehicleId}</td><td>{vehicle.battery}%</td><td className="text-[#5f716c]">{vehicle.hubId}</td><td><Pill tone="success">Đủ điều kiện</Pill></td>
               </tr>)}</tbody>
             </table></div>}
+          <p className="mt-4 text-xs leading-5 text-[#5f716c]">Không thể điều phối xe Đã đặt, Đang sử dụng, Chờ sạc, Đang sạc, Đang điều phối, Bảo trì/lỗi hoặc Mất kết nối.</p>
+          <p className="mt-2 text-xs leading-5 text-[#5f716c]">Sau khi điều phối, Hub nguồn phải duy trì tối thiểu {DISPATCH_RULES.minSourceStock} xe sẵn sàng theo cấu hình vận hành.</p>
         </Card>
 
         <Card>
@@ -112,22 +116,22 @@ export default function DispatchPage() {
         </Card>
       </div>
 
-      <aside className="min-w-0 space-y-6">
-        <Card tone="success">
-          <CardTitle title="Tóm tắt lệnh" />
-          <DetailRow label="Hub nguồn" value={source?.name ?? '—'} />
-          <DetailRow label="Hub đích" value={destination?.name ?? '—'} />
-          <DetailRow label="Số xe" value={chosen.length} />
-          <DetailRow label="Dự kiến tới" value={formatTime(new Date(now + DISPATCH_RULES.travelMinutes * 60000).toISOString())} />
-          <div className="mt-4 space-y-2">{checks.map((check) => <p key={check.text} className={`flex items-center gap-2 text-sm ${check.ok ? 'text-[#087f6a]' : 'text-[#b42318]'}`}>{check.ok ? <Check size={15} /> : <X size={15} />}{check.text}</p>)}</div>
-          <Button className="mt-4" disabled={!checks.every((check) => check.ok)} onClick={submit}>Tạo lệnh điều phối</Button>
-          <p className="mt-3 text-xs leading-5 text-[#5f716c]">Khi tạo lệnh, xe chuyển sang Đang điều phối, Hub nguồn giảm chỗ đang đỗ và Hub đích giữ trước chỗ cho xe đang tới.</p>
-        </Card>
+      <aside className="min-w-0">
         <Card>
-          <CardTitle title="Mức sử dụng Hub" />
-          {hubs.map((hub) => <DetailRow key={hub.hubId} label={hub.name} value={<span className={hubUtilization(hub) >= HUB_ALERT_UTILIZATION ? 'text-[#946013]' : ''}>{hubUtilization(hub)}% · {hubFreeSlots(hub)} chỗ trống</span>} />)}
+          <h3 className="text-lg font-semibold text-[#17332f]">Tóm tắt điều phối</h3>
+          <Pill tone="blue" className="mt-3 uppercase">Bản nháp</Pill>
+          <p className="mt-4 border-b border-[#e4ece9] pb-4 text-base font-semibold text-[#17332f]">{draftCode}</p>
+          <dl className="mt-4 space-y-4 border-b border-[#e4ece9] pb-4 text-sm font-semibold text-[#17332f]">
+            <div><dt><SmallLabel>Hub nguồn</SmallLabel></dt><dd className="mt-1">{hubLabel(sourceId)}</dd></div>
+            <div><dt><SmallLabel>Hub đích</SmallLabel></dt><dd className="mt-1">{hubLabel(destinationId)}</dd></div>
+            <div><dt><SmallLabel>Phương tiện được chọn</SmallLabel></dt><dd className="mt-1">{chosen.length ? `${chosen.length} xe · ${chosen.join(', ')}` : 'Chưa chọn xe'}</dd></div>
+            <div><dt><SmallLabel>Thời gian ước tính</SmallLabel></dt><dd className="mt-1">{DISPATCH_RULES.travelMinutes} phút · dự kiến đến {formatTime(new Date(now + DISPATCH_RULES.travelMinutes * 60000).toISOString())}</dd></div>
+          </dl>
+          <SmallLabel><span className="mt-4 block">Kiểm tra trước khi xác nhận</span></SmallLabel>
+          <div className="mt-3 flex flex-col items-start gap-2">{checks.map((check) => <Pill key={check.text} tone={check.ok ? 'success' : 'danger'}>{check.ok ? <Check size={13} className="mr-1.5" /> : <X size={13} className="mr-1.5" />}{check.text}</Pill>)}</div>
+          <Button className="mt-6" disabled={!checks.every((check) => check.ok)} onClick={submit}>Xác nhận điều phối {chosen.length} xe</Button>
+          <p className="mt-4 text-xs leading-5 text-[#5f716c]">Sau xác nhận: xe chuyển sang Đang điều phối; khi đến Hub đích, Operator xác nhận bàn giao để chuyển về Sẵn sàng.</p>
         </Card>
-        <p className="text-xs leading-5 text-[#5f716c]">Xe mất kết nối, pin ≤20% hoặc đang được giữ không xuất hiện trong danh sách.</p>
       </aside>
     </div>
   </div>

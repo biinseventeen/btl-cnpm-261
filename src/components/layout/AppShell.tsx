@@ -57,11 +57,11 @@ function Sidebar({ role }: { role: Role }) {
       <span><span className="block text-sm font-semibold text-[#17332f]">Smart E-Mobility</span><span className="block text-xs text-[#5f716c]">Hub · ĐHQG-HCM</span></span>
     </Link>
     <span className="mt-6 w-fit rounded-full bg-[#eaf0ee] px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-[#5f716c]">{profile[role].badge}</span>
-    <nav className="mt-5 grid gap-1" aria-label="Điều hướng chính">
+    <nav className="mt-5 grid gap-2" aria-label="Điều hướng chính">
       {navigation[role].map((item) => {
         const active = isActive(item)
         return <NavLink key={item.to} to={item.to} aria-current={active ? 'page' : undefined}
-          className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition ${active ? 'bg-[#e6f4ef] font-semibold text-[#087f6a]' : 'text-[#17332f] hover:bg-[#f4f7f6]'}`}>
+          className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm transition ${active ? 'bg-[#e6f4ef] font-semibold text-[#087f6a]' : 'text-[#17332f] hover:bg-[#f4f7f6]'}`}>
           <item.icon size={17} className={active ? 'text-[#087f6a]' : 'text-[#5f716c]'} /> {item.label}
         </NavLink>
       })}

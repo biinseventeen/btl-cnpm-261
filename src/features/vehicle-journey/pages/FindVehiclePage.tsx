@@ -16,20 +16,8 @@ import { formatDistance, hubGeo } from '../journey'
 const LISTED = ['AVAILABLE', 'PENDING_CHARGING', 'RESERVED']
 
 function HubMap({ hubs, counts, selectedId, onSelect, now }: { hubs: Hub[]; counts: Record<string, number>; selectedId: string; onSelect: (hubId: string) => void; now: number }) {
-  return <div className="relative h-[315px] overflow-hidden rounded-2xl border border-[#e4ece9] bg-[#eef3ef]">
-    <svg viewBox="0 0 720 315" preserveAspectRatio="none" className="absolute inset-0 h-full w-full" aria-hidden>
-      <path d="M0 40 C 90 30, 150 70, 210 60 S 300 10, 330 0 L0 0 Z" fill="#cfe3ef" />
-      <path d="M560 315 C 600 250, 680 240, 720 230 L720 315 Z" fill="#d7ead9" />
-      <path d="M-10 260 L 730 120" stroke="#ffffff" strokeWidth="14" />
-      <path d="M-10 260 L 730 120" stroke="#dfe7e3" strokeWidth="2" strokeDasharray="10 8" />
-      <path d="M180 -10 L 260 330" stroke="#ffffff" strokeWidth="10" />
-      <path d="M430 -10 C 400 120, 470 220, 450 330" stroke="#ffffff" strokeWidth="9" />
-      <path d="M0 170 L 720 200" stroke="#ffffff" strokeWidth="6" />
-      <path d="M560 -10 L 600 330" stroke="#ffffff" strokeWidth="6" />
-      <rect x="300" y="210" width="90" height="60" rx="6" fill="#e3ebe7" />
-      <rect x="610" y="40" width="80" height="50" rx="6" fill="#e3ebe7" />
-      <rect x="60" y="90" width="70" height="50" rx="6" fill="#e3ebe7" />
-    </svg>
+  return <div className="relative h-[315px] overflow-hidden rounded-2xl border border-[#e4ece9] bg-white">
+    <img src="/hub-map.png" alt="" className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-50" />
     <span className="absolute left-3.5 top-3.5 rounded-lg bg-white px-3 py-1.5 text-xs text-[#5f716c] shadow-sm">Cập nhật {formatTime(new Date(now).toISOString())} · gần thời gian thực</span>
     {hubs.map((hub) => {
       const geo = hubGeo[hub.hubId] ?? { x: 50, y: 50 }
@@ -37,8 +25,8 @@ function HubMap({ hubs, counts, selectedId, onSelect, now }: { hubs: Hub[]; coun
       const selected = hub.hubId === selectedId
       return <button key={hub.hubId} type="button" onClick={() => onSelect(hub.hubId)}
         style={{ left: `${geo.x}%`, top: `${geo.y}%` }}
-        className={`absolute flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-2 text-xs font-semibold shadow-sm transition ${selected ? 'bg-[#087f6a] text-white' : count === 0 ? 'border border-[#e9c98f] bg-[#fffaf0] text-[#946013]' : 'border border-[#d7e2de] bg-white text-[#17332f] hover:border-[#087f6a]'}`}>
-        <MapPinned size={14} /> {hub.name} · {count === 0 ? 'Hết xe' : `${count} xe`}
+        className={`absolute flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-semibold shadow-sm transition ${selected ? 'bg-[#087f6a] text-white' : count === 0 ? 'border border-[#e9c98f] bg-[#fffaf0] text-[#946013]' : 'border border-[#d7e2de] bg-white text-[#17332f] hover:border-[#087f6a]'}`}>
+        <MapPinned size={12} /> {hub.name} · {count === 0 ? 'Hết xe' : `${count} xe`}
       </button>
     })}
   </div>
