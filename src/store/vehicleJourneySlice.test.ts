@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useMobilityStore } from './useMobilityStore'
-import { JOURNEY_RULES } from './vehicleJourneySlice'
+import { findAlternativeVehicles, findReturnHubs, isReservable, JOURNEY_RULES } from './vehicleJourneySlice'
 import { hubFreeSlots } from './storeUtils'
 
 const S = () => useMobilityStore.getState()
@@ -148,5 +148,71 @@ describe('telemetry demo', () => {
     S().tickVehicleTelemetry()
     expect(vehicle('SM-050').lastHeartbeat).toBe(before)
     expect(vehicle('SM-002').lastHeartbeat).toBe(lost)
+  })
+})
+
+describe('ngoại lệ Sub 3 (Khải)', () => {
+  it('TC-VJ-06: mở khóa lỗi giữ nguyên phiếu, xe và số chỗ Hub', () => {
+    const before = hub('H2').occupiedSlots
+    const id = reserve()
+    expect(S().pickUpVehicleWithUnlock('S-02', id, 'SM-002', false)).toEqual({ ok: false, reason: 'QR_MISMATCH' })
+    expect(S().pickUpVehicleWithUnlock('S-02', id, 'SM-001', false)).toEqual({ ok: false, reason: 'UNLOCK_FAILED' })
+    expect(booking(id).status).toBe('RESERVED')
+    expect(vehicle('SM-001').status).toBe('RESERVED')
+    expect(hub('H2').occupiedSlots).toBe(before)
+    expect(S().pickUpVehicleWithUnlock('S-02', id, 'SM-001', true)).toEqual({ ok: true })
+    expect(hub('H2').occupiedSlots).toBe(before - 1)
+  })
+
+  it('không cho nhận xe đã bị Operator rút khỏi phục vụ trong lúc giữ', () => {
+    const id = reserve()
+    useMobilityStore.setState((state) => ({
+      vehicles: state.vehicles.map((item) => item.vehicleId === 'SM-001' ? { ...item, status: 'IN_TRANSIT' } : item),
+    }))
+    expect(S().pickUpVehicle('S-02', id, 'SM-001')).toEqual({ ok: false, reason: 'INVALID_STATE' })
+  })
+
+  it('TC-VJ-07: báo lỗi lúc nhận thì hủy phiếu, xe UNAVAILABLE, tạo sự cố và giữ xe thay thế cùng Hub', () => {
+    const before = hub('H2').occupiedSlots
+    const id = reserve()
+    const result = S().reportPickupFault('S-02', id, 'ERR-BRAKE-01')
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(booking(id).status).toBe('CANCELLED')
+    expect(vehicle('SM-001')).toMatchObject({ status: 'UNAVAILABLE', faultCode: 'ERR-BRAKE-01' })
+    expect(S().incidents.find((item) => item.incidentId === result.incidentId)).toMatchObject({ assetId: 'SM-001', severity: 'HIGH', status: 'OPEN' })
+    expect(result.replacementReservationId).toBeDefined()
+    const replacement = booking(result.replacementReservationId!)
+    expect(replacement).toMatchObject({ status: 'RESERVED', hubId: 'H2', studentId: 'S-02' })
+    expect(vehicle(replacement.vehicleId).status).toBe('RESERVED')
+    expect(hub('H2').occupiedSlots).toBe(before)
+  })
+
+  it('TC-VJ-13: khóa chưa đóng thì chưa kết thúc hành trình', () => {
+    const id = startTrip()
+    const before = hub('H5').occupiedSlots
+    expect(S().returnSharedVehicleWithLock('S-02', id, 'H5', false)).toEqual({ ok: false, reason: 'LOCK_NOT_CLOSED' })
+    expect(booking(id).status).toBe('IN_USE')
+    expect(hub('H5').occupiedSlots).toBe(before)
+    expect(S().returnSharedVehicleWithLock('S-02', id, 'H5', true)).toMatchObject({ ok: true, outcome: 'AVAILABLE' })
+  })
+
+  it('VJ-03f demo: hết hạn ngay thì phiếu EXPIRED, xe về AVAILABLE', () => {
+    const id = reserve()
+    expect(S().expireVehicleReservationNow('S-03', id)).toEqual({ ok: false, reason: 'NOT_OWNER' })
+    expect(S().expireVehicleReservationNow('S-02', id)).toEqual({ ok: true })
+    expect(booking(id).status).toBe('EXPIRED')
+    expect(vehicle('SM-001').status).toBe('AVAILABLE')
+  })
+
+  it('isReservable khớp điều kiện của store; gợi ý xe và Hub thay thế', () => {
+    S().setVehicleTelemetry('SM-002', { faultCode: 'ERR-X' })
+    expect(isReservable(vehicle('SM-002'))).toBe(false)
+    const alternatives = findAlternativeVehicles(S().vehicles, 'SM-001')
+    expect(alternatives.length).toBeGreaterThan(0)
+    expect(alternatives.every((item) => item.hubId === 'H2' && item.vehicleId !== 'SM-002')).toBe(true)
+    const returnHubs = findReturnHubs(S().hubs, undefined, (hubId) => ({ H1: 600, H5: 900 } as Record<string, number>)[hubId])
+    expect(returnHubs.map((item) => item.hubId)).not.toContain('H3')
+    expect(returnHubs[0].hubId).toBe('H1')
   })
 })
