@@ -49,6 +49,7 @@ export interface VehicleReservation {
   returnedAt?: string
   returnHubId?: HubId
   returnOutcome?: VehicleStatus
+  cancelReason?: 'STUDENT' | 'VEHICLE_FAULT'
 }
 
 export type ChargingRequestStatus =
