@@ -4,7 +4,7 @@
 // Hub counters: a reserved vehicle still stands in its Hub, pickup frees one space (occupied - 1),
 // a successful return takes one space at the destination (occupied + 1).
 import type { StateCreator } from 'zustand'
-import type { ChargingRequest, Vehicle, VehicleReservation, VehicleReservationStatus, VehicleStatus } from '../types'
+import type { ChargingRequest, Hub, Vehicle, VehicleReservation, VehicleReservationStatus, VehicleStatus } from '../types'
 import { adjustHub, hubFreeSlots, MINUTE, nextCode, updateById, type Fail } from './storeUtils'
 import type { MobilityState } from './useMobilityStore'
 
@@ -29,6 +29,17 @@ export type ReturnVehicleResult =
   | { ok: true; outcome: VehicleStatus; chargingRequestId?: string; incidentId?: string }
   | Fail<'NOT_FOUND' | 'NOT_OWNER' | 'INVALID_STATE' | 'HUB_NOT_FOUND' | 'HUB_FULL'>
 
+// TC-VJ-06: the lock did not open, nothing changes so the student can scan again
+export type PickUpWithUnlockResult = PickUpResult | Fail<'UNLOCK_FAILED'>
+
+// TC-VJ-13: the trip stays open until the physical latch reports closed
+export type ReturnWithLockResult = ReturnVehicleResult | Fail<'LOCK_NOT_CLOSED'>
+
+// TC-VJ-07: the faulty vehicle leaves service and a same-Hub replacement is held when possible
+export type PickupFaultResult =
+  | { ok: true; incidentId: string; replacementReservationId?: string; replacementVehicleId?: string }
+  | Fail<'NOT_FOUND' | 'NOT_OWNER' | 'INVALID_STATE'>
+
 export interface VehicleTelemetryChange {
   battery?: number
   faultCode?: string | null
@@ -40,10 +51,15 @@ export interface VehicleJourneySlice {
   reserveSharedVehicle: (studentId: string, vehicleId: string) => ReserveVehicleResult
   cancelVehicleReservation: (studentId: string, reservationId: string, reason?: VehicleReservation['cancelReason']) => JourneyActionResult
   pickUpVehicle: (studentId: string, reservationId: string, scannedVehicleId: string) => PickUpResult
+  pickUpVehicleWithUnlock: (studentId: string, reservationId: string, scannedVehicleId: string, unlockSucceeded: boolean) => PickUpWithUnlockResult
+  reportPickupFault: (studentId: string, reservationId: string, faultCode?: string) => PickupFaultResult
   toggleTripLock: (studentId: string, reservationId: string) => JourneyActionResult
   reportTripIssue: (studentId: string, reservationId: string, title: string) => string | undefined
   returnSharedVehicle: (studentId: string, reservationId: string, destinationHubId: string) => ReturnVehicleResult
+  returnSharedVehicleWithLock: (studentId: string, reservationId: string, destinationHubId: string, lockClosed: boolean) => ReturnWithLockResult
   sweepVehicleReservations: (now?: number) => number
+  // Demo only: lets the VJ-03f screen be shown without waiting 15 minutes
+  expireVehicleReservationNow: (studentId: string, reservationId: string) => JourneyActionResult
   // Demo only: plays the role of the vehicle IoT feed
   setVehicleTelemetry: (vehicleId: string, change: VehicleTelemetryChange) => void
   tickVehicleTelemetry: (now?: number) => void
@@ -56,7 +72,24 @@ export const isHeartbeatFresh = (vehicle: Vehicle, now = Date.now()) =>
 export const estimatedRangeKm = (vehicle: Pick<Vehicle, 'battery' | 'vehicleType'>) =>
   Math.round(vehicle.battery * (vehicle.vehicleType === 'E_SCOOTER' ? 0.6 : 0.3))
 
-export const isReservable = (vehicle: Vehicle) => vehicle.status === 'AVAILABLE' && vehicle.battery > JOURNEY_RULES.minBattery
+// Same conditions reserveSharedVehicle enforces, so the UI never offers a vehicle the store will refuse
+export const isReservable = (vehicle: Vehicle, now = Date.now()) =>
+  vehicle.status === 'AVAILABLE' && vehicle.battery > JOURNEY_RULES.minBattery && !vehicle.faultCode && isHeartbeatFresh(vehicle, now)
+
+// Equivalent vehicles at the same Hub for VJ-03e / TC-VJ-07, same type first, then highest battery
+export const findAlternativeVehicles = (vehicles: Vehicle[], vehicleId: string, now = Date.now()) => {
+  const original = vehicles.find((item) => item.vehicleId === vehicleId)
+  if (!original) return []
+  return vehicles
+    .filter((item) => item.vehicleId !== vehicleId && item.hubId === original.hubId && isReservable(item, now))
+    .sort((a, b) => Number(b.vehicleType === original.vehicleType) - Number(a.vehicleType === original.vehicleType) || b.battery - a.battery)
+}
+
+// Hubs that can still receive a return (UC-VJ-05 E1); distanceOf lets the UI rank by its map distance
+export const findReturnHubs = (hubs: Hub[], excludeHubId?: string, distanceOf?: (hubId: string) => number | undefined) =>
+  hubs
+    .filter((hub) => hub.hubId !== excludeHubId && hubFreeSlots(hub) > 0)
+    .sort((a, b) => (distanceOf?.(a.hubId) ?? Infinity) - (distanceOf?.(b.hubId) ?? Infinity) || hubFreeSlots(b) - hubFreeSlots(a))
 
 export const createVehicleJourneySlice: StateCreator<MobilityState, [], [], VehicleJourneySlice> = (set, get) => {
   const findOwned = (studentId: string, reservationId: string) => {
@@ -64,6 +97,19 @@ export const createVehicleJourneySlice: StateCreator<MobilityState, [], [], Vehi
     if (!reservation) return { error: 'NOT_FOUND' as const, reservation: undefined }
     if (reservation.studentId !== studentId) return { error: 'NOT_OWNER' as const, reservation: undefined }
     return { error: undefined, reservation }
+  }
+
+  const validatePickup = (studentId: string, reservationId: string, scannedVehicleId: string) => {
+    get().sweepVehicleReservations()
+    const { error, reservation } = findOwned(studentId, reservationId)
+    if (error) return { failure: { ok: false, reason: error } as const, reservation: undefined }
+    if (reservation.status === 'EXPIRED') return { failure: { ok: false, reason: 'EXPIRED' } as const, reservation: undefined }
+    if (reservation.status !== 'RESERVED') return { failure: { ok: false, reason: 'INVALID_STATE' } as const, reservation: undefined }
+    if (scannedVehicleId.trim().toUpperCase() !== reservation.vehicleId) return { failure: { ok: false, reason: 'QR_MISMATCH' } as const, reservation: undefined }
+    // Operator may have pulled the vehicle (fault, dispatch) while it was held
+    const vehicle = get().vehicles.find((item) => item.vehicleId === reservation.vehicleId)
+    if (vehicle?.status !== 'RESERVED') return { failure: { ok: false, reason: 'INVALID_STATE' } as const, reservation: undefined }
+    return { failure: undefined, reservation }
   }
 
   let lastTickAt: number | undefined
@@ -111,12 +157,8 @@ export const createVehicleJourneySlice: StateCreator<MobilityState, [], [], Vehi
     },
 
     pickUpVehicle: (studentId, reservationId, scannedVehicleId) => {
-      get().sweepVehicleReservations()
-      const { error, reservation } = findOwned(studentId, reservationId)
-      if (error) return { ok: false, reason: error }
-      if (reservation.status === 'EXPIRED') return { ok: false, reason: 'EXPIRED' }
-      if (reservation.status !== 'RESERVED') return { ok: false, reason: 'INVALID_STATE' }
-      if (scannedVehicleId.trim().toUpperCase() !== reservation.vehicleId) return { ok: false, reason: 'QR_MISMATCH' }
+      const { failure, reservation } = validatePickup(studentId, reservationId, scannedVehicleId)
+      if (failure) return failure
       const vehicle = get().vehicles.find((item) => item.vehicleId === reservation.vehicleId)
       const now = new Date().toISOString()
       set((state) => ({
@@ -127,6 +169,31 @@ export const createVehicleJourneySlice: StateCreator<MobilityState, [], [], Vehi
         hubs: adjustHub(state.hubs, reservation.hubId, { occupiedSlots: -1 }),
       }))
       return { ok: true }
+    },
+
+    pickUpVehicleWithUnlock: (studentId, reservationId, scannedVehicleId, unlockSucceeded) => {
+      if (unlockSucceeded) return get().pickUpVehicle(studentId, reservationId, scannedVehicleId)
+      const { failure } = validatePickup(studentId, reservationId, scannedVehicleId)
+      return failure ?? { ok: false, reason: 'UNLOCK_FAILED' }
+    },
+
+    reportPickupFault: (studentId, reservationId, faultCode = 'REPORTED_BY_STUDENT') => {
+      const { error, reservation } = findOwned(studentId, reservationId)
+      if (error) return { ok: false, reason: error }
+      if (reservation.status !== 'RESERVED') return { ok: false, reason: 'INVALID_STATE' }
+      set((state) => ({
+        vehicleReservations: updateById(state.vehicleReservations, 'reservationId', reservationId, { status: 'CANCELLED' }),
+        vehicles: updateById(state.vehicles, 'vehicleId', reservation.vehicleId, { status: 'UNAVAILABLE', faultCode }),
+      }))
+      const incidentId = get().raiseIncident({
+        assetId: reservation.vehicleId, hubId: reservation.hubId, severity: 'HIGH', faultCode,
+        title: `Sinh viên báo lỗi xe ${reservation.vehicleId} khi nhận`,
+      })
+      const replacement = findAlternativeVehicles(get().vehicles, reservation.vehicleId)[0]
+      const held = replacement ? get().reserveSharedVehicle(studentId, replacement.vehicleId) : undefined
+      return held?.ok
+        ? { ok: true, incidentId, replacementReservationId: held.reservationId, replacementVehicleId: replacement.vehicleId }
+        : { ok: true, incidentId }
     },
 
     toggleTripLock: (studentId, reservationId) => {
@@ -195,6 +262,26 @@ export const createVehicleJourneySlice: StateCreator<MobilityState, [], [], Vehi
         ? get().raiseIncident({ assetId: vehicle.vehicleId, hubId: destinationHubId, title: incidentTitle, severity: outcome === 'UNAVAILABLE' ? 'HIGH' : 'MEDIUM', faultCode: vehicle.faultCode ?? 'HB-TIMEOUT' })
         : undefined
       return { ok: true, outcome, chargingRequestId, incidentId }
+    },
+
+    returnSharedVehicleWithLock: (studentId, reservationId, destinationHubId, lockClosed) => {
+      if (lockClosed) return get().returnSharedVehicle(studentId, reservationId, destinationHubId)
+      const { error, reservation } = findOwned(studentId, reservationId)
+      if (error) return { ok: false, reason: error }
+      if (reservation.status !== 'IN_USE') return { ok: false, reason: 'INVALID_STATE' }
+      return { ok: false, reason: 'LOCK_NOT_CLOSED' }
+    },
+
+    expireVehicleReservationNow: (studentId, reservationId) => {
+      const { error, reservation } = findOwned(studentId, reservationId)
+      if (error) return { ok: false, reason: error }
+      if (reservation.status !== 'RESERVED') return { ok: false, reason: 'INVALID_STATE' }
+      const now = Date.now()
+      set((state) => ({
+        vehicleReservations: updateById(state.vehicleReservations, 'reservationId', reservationId, { expiresAt: new Date(now - 1).toISOString() }),
+      }))
+      get().sweepVehicleReservations(now)
+      return { ok: true }
     },
 
     sweepVehicleReservations: (now = Date.now()) => {
