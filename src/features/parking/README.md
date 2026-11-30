@@ -1,5 +1,7 @@
 # Parking & Private EV
 
+> Ownership from the current `AGENTS.md` takes precedence: Lợi owns all UI/presentation files; Thịnh owns the Parking & Private EV business logic in `src/store/parkingSlice.ts` and shared contracts/seed data.
+
 - **UI (`pages/`, `components/`, `ui.tsx`, `format.ts`, `chargingStatus.ts`):** Lợi, theo AGENTS.md.
 - **Logic (`src/store/parkingSlice.ts`):** Thịnh. Bản nháp hiện tại do Lợi viết khi dựng UI (PR `draft/store-logic`); Thịnh toàn quyền viết lại, miễn giữ chữ ký action mà UI đang gọi hoặc báo Lợi để sửa UI theo.
 
@@ -51,3 +53,7 @@ Ngoại lệ: chọn H3 (Hub đầy); trên `/operator/parking-slots` chuyển c
 
 - Màn đăng ký xe mới, bản mobile, tab "Xe dùng chung" chỉ là hướng dẫn.
 - Dời lịch (`SCHEDULED → WAITING`) và `EXPIRED` do scheduler của Kiệt phát; phía này chỉ hiển thị.
+
+## Sensor freshness
+
+A physical slot is eligible for check-in only while its sensor is `ONLINE` and `lastSensorSignalAt` is no more than 30 seconds old. The demo clock refreshes healthy simulated sensors every 10 seconds; sensor readings also refresh their signal timestamp. `STALE` and `FAULT` sensors do not receive simulated heartbeats.

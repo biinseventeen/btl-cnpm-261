@@ -1,4 +1,4 @@
-// Parking & Private EV actions (owner: Lợi, per the Submission 4 assignment). Merged into useMobilityStore.
+// Parking & Private EV actions (logic owner: Thịnh; UI owner: Lợi). Merged into useMobilityStore.
 // Capacity uses the shared Hub counters: a reservation holds one unit (heldSlots) until the
 // slot sensor confirms the vehicle, then the unit moves to occupiedSlots.
 import type { StateCreator } from 'zustand'
@@ -14,6 +14,8 @@ export const PARKING_RULES = {
   maxLeadMinutes: 120, // book at most 2 hours ahead
   capacityGraceMinutes: 15, // capacity hold lasts until arrivalTime + 15 minutes
   slotHoldMinutes: 10, // assigned slot waits 10 minutes for the sensor
+  sensorFreshnessSeconds: 30, // an eligible physical slot needs a recent sensor signal
+  sensorHeartbeatSeconds: 10, // simulated online sensors send a heartbeat every 10 seconds
   telemetryMaxAgeMinutes: 30, // older battery telemetry must be entered manually
 }
 
@@ -60,6 +62,7 @@ export interface ParkingSlice {
   checkOutParking: (studentId: string, reservationId: string) => ReservationActionResult
   reportSlotSensor: (slotId: string, reading: 'OCCUPIED' | 'FREE') => SensorReportOutcome
   setSlotSensorStatus: (slotId: string, sensorStatus: ParkingSensorStatus) => void
+  tickParkingSensors: (now?: number) => number
   sweepParkingExpiry: (now?: number) => number
   submitPrivateEvChargingRequest: (input: SubmitChargingInput) => SubmitChargingResult
   cancelChargingRequest: (studentId: string, requestId: string) => CancelChargingResult
@@ -70,6 +73,13 @@ export const availableCapacity = (hub: Hub) => hubFreeSlots(hub)
 
 export const isTelemetryFresh = (lastTelemetryAt: string | undefined, now = Date.now()) =>
   !!lastTelemetryAt && now - new Date(lastTelemetryAt).getTime() <= PARKING_RULES.telemetryMaxAgeMinutes * MINUTE
+
+export const isSensorSignalFresh = (lastSensorSignalAt: string | undefined, now = Date.now()) => {
+  if (!lastSensorSignalAt) return false
+  const signalAt = new Date(lastSensorSignalAt).getTime()
+  const age = now - signalAt
+  return Number.isFinite(signalAt) && age >= 0 && age <= PARKING_RULES.sensorFreshnessSeconds * 1000
+}
 
 const updateHub = adjustHub
 
@@ -181,11 +191,14 @@ export const createParkingSlice: StateCreator<MobilityState, [], [], ParkingSlic
 
       const now = Date.now()
       const hubSlots = get().parkingSlots.filter((slot) => slot.hubId === reservation.hubId)
-      const candidate = hubSlots.filter((slot) => slot.status === 'FREE' && slot.sensorStatus === 'ONLINE')
+      const candidate = hubSlots.filter((slot) => slot.status === 'FREE' && slot.sensorStatus === 'ONLINE'
+        && isSensorSignalFresh(slot.lastSensorSignalAt, now))
         .sort((a, b) => a.slotId.localeCompare(b.slotId))[0]
 
       if (!candidate) {
-        const reason: ParkingFailureReason = hubSlots.some((slot) => slot.status === 'FREE') ? 'SENSOR_UNAVAILABLE' : 'NO_PHYSICAL_SLOT'
+        const reason: ParkingFailureReason = hubSlots.some((slot) => slot.status === 'FREE'
+          && (slot.sensorStatus !== 'ONLINE' || !isSensorSignalFresh(slot.lastSensorSignalAt, now)))
+          ? 'SENSOR_UNAVAILABLE' : 'NO_PHYSICAL_SLOT'
         endHeldReservation(reservation, 'CHECK_IN_FAILED', { failureReason: reason, checkedInAt: new Date(now).toISOString() })
         get().raiseIncident({
           assetId: reservation.hubId, hubId: reservation.hubId, severity: 'MEDIUM',
@@ -216,14 +229,18 @@ export const createParkingSlice: StateCreator<MobilityState, [], [], ParkingSlic
 
     reportSlotSensor: (slotId, reading) => {
       get().sweepParkingExpiry()
-      const state = get()
-      const slot = state.parkingSlots.find((item) => item.slotId === slotId)
+      const before = get()
+      const slot = before.parkingSlots.find((item) => item.slotId === slotId)
       if (!slot || slot.sensorStatus !== 'ONLINE' || slot.status === 'UNAVAILABLE') return 'IGNORED'
+      const signalAt = new Date().toISOString()
+      set((state) => ({ parkingSlots: updateById(state.parkingSlots, 'slotId', slotId, { lastSensorSignalAt: signalAt }) }))
+      const state = get()
+      const currentSlot = state.parkingSlots.find((item) => item.slotId === slotId)!
       const reservation = state.parkingReservations.find((item) => item.slotId === slotId
         && (item.status === 'SLOT_ASSIGNED' || item.status === 'ARRIVED'))
 
       if (reading === 'OCCUPIED') {
-        if (slot.status === 'ASSIGNED' && reservation?.status === 'SLOT_ASSIGNED') {
+        if (currentSlot.status === 'ASSIGNED' && reservation?.status === 'SLOT_ASSIGNED') {
           set((current) => ({
             parkingSlots: updateById(current.parkingSlots, 'slotId', slotId, { status: 'OCCUPIED' }),
             parkingReservations: updateById(current.parkingReservations, 'reservationId', reservation.reservationId, { status: 'ARRIVED' }),
@@ -231,7 +248,7 @@ export const createParkingSlice: StateCreator<MobilityState, [], [], ParkingSlic
           }))
           return 'ARRIVED'
         }
-        if (slot.status === 'FREE') {
+        if (currentSlot.status === 'FREE') {
           set((current) => ({
             parkingSlots: updateById(current.parkingSlots, 'slotId', slotId, { status: 'OCCUPIED' }),
             hubs: updateHub(current.hubs, slot.hubId, { occupiedSlots: 1 }),
@@ -242,7 +259,7 @@ export const createParkingSlice: StateCreator<MobilityState, [], [], ParkingSlic
         return 'IGNORED'
       }
 
-      if (slot.status !== 'OCCUPIED') return 'IGNORED'
+      if (currentSlot.status !== 'OCCUPIED') return 'IGNORED'
       if (reservation?.status === 'ARRIVED') {
         completeReservation(reservation)
         return 'COMPLETED'
@@ -257,10 +274,26 @@ export const createParkingSlice: StateCreator<MobilityState, [], [], ParkingSlic
     setSlotSensorStatus: (slotId, sensorStatus) => {
       const slot = get().parkingSlots.find((item) => item.slotId === slotId)
       if (!slot || slot.sensorStatus === sensorStatus) return
-      set((state) => ({ parkingSlots: updateById(state.parkingSlots, 'slotId', slotId, { sensorStatus }) }))
+      set((state) => ({ parkingSlots: updateById(state.parkingSlots, 'slotId', slotId, {
+        sensorStatus,
+        ...(sensorStatus === 'ONLINE' ? { lastSensorSignalAt: new Date().toISOString() } : {}),
+      }) }))
       if (sensorStatus === 'FAULT') {
         get().raiseIncident({ assetId: slotId, hubId: slot.hubId, severity: 'MEDIUM', title: `Cảm biến ô ${slotId} báo lỗi` })
       }
+    },
+
+    tickParkingSensors: (now = Date.now()) => {
+      const due = get().parkingSlots.filter((slot) => slot.sensorStatus === 'ONLINE'
+        && (!isSensorSignalFresh(slot.lastSensorSignalAt, now)
+          || now - new Date(slot.lastSensorSignalAt).getTime() >= PARKING_RULES.sensorHeartbeatSeconds * 1000))
+      if (due.length === 0) return 0
+      const signalAt = new Date(now).toISOString()
+      const ids = new Set(due.map((slot) => slot.slotId))
+      set((state) => ({
+        parkingSlots: state.parkingSlots.map((slot) => ids.has(slot.slotId) ? { ...slot, lastSensorSignalAt: signalAt } : slot),
+      }))
+      return due.length
     },
 
     sweepParkingExpiry: (now = Date.now()) => {

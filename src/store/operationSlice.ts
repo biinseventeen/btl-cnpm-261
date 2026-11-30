@@ -293,7 +293,7 @@ export const createOperationSlice: StateCreator<MobilityState, [], [], Operation
       } else if (slot && (slot.sensorStatus !== 'ONLINE' || slot.status === 'UNAVAILABLE')) {
         set((current) => ({
           parkingSlots: current.parkingSlots.map((item) => item.slotId === slot.slotId
-            ? { ...item, sensorStatus: 'ONLINE', status: item.status === 'UNAVAILABLE' ? 'FREE' : item.status } : item),
+            ? { ...item, sensorStatus: 'ONLINE', lastSensorSignalAt: new Date().toISOString(), status: item.status === 'UNAVAILABLE' ? 'FREE' : item.status } : item),
         }))
         summary = `Ô ${slot.slotId} có cảm biến hoạt động trở lại.`
       }

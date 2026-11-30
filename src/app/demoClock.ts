@@ -11,6 +11,7 @@ export function startDemoClock() {
   window.setInterval(() => {
     const store = useMobilityStore.getState()
     store.tickVehicleTelemetry()
+    store.tickParkingSensors()
     store.sweepParkingExpiry()
     store.sweepVehicleReservations()
     store.expireChargingRequests()
