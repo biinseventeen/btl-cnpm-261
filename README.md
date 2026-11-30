@@ -83,3 +83,5 @@ Các type thường dùng: `feat`, `fix`, `docs`, `refactor`, `chore`. Không co
 ## Phạm vi MVP
 
 Đây là frontend demo dùng mock data; chưa có backend, database, authentication, MQTT hay kết nối IoT thật. Store hiện tại chạy trong bộ nhớ và reset khi reload.
+
+MVP tracks active charging through `ChargingRequest` and `ChargingPoint`; a shared vehicle keeps `PENDING_CHARGING` while its charging point is `CHARGING`. A separate vehicle-level `CHARGING` status is not modeled until the Charging owner and shared-contract owner agree to add it.
