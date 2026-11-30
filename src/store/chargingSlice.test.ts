@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useMobilityStore } from './useMobilityStore'
-import { DISPATCH_RULES, isDispatchEligible, orderChargingQueue } from './chargingSlice'
-import type { ChargingRequest } from '../types'
+import {
+  chargingHoldUntil, chargingPointSummary, DISPATCH_RULES, estimateChargingStarts, hubCapacityAlerts, isDispatchEligible, isDispatchOverdue, orderChargingQueue,
+} from './chargingSlice'
+import type { ChargingRequest, SimulationRecommendation } from '../types'
 
 const S = () => useMobilityStore.getState()
 const request = (id: string) => S().chargingRequests.find((item) => item.requestId === id)!
@@ -101,5 +103,170 @@ describe('điều phối xe', () => {
     expect(hub('H2')).toEqual(before.h2)
     expect(hub('H5')).toEqual(before.h5)
     expect(ids.every((id) => vehicle(id).status === 'AVAILABLE' && vehicle(id).hubId === 'H2')).toBe(true)
+  })
+})
+
+const MIN = 60 * 1000
+const advance = (minutes: number) => vi.setSystemTime(Date.now() + minutes * MIN)
+// The app sends vehicle heartbeats every 5 seconds (demo clock); step minute by minute to keep them alive
+const advanceLive = (minutes: number) => {
+  for (let step = 0; step < minutes; step += 1) { advance(1); S().tickVehicleTelemetry() }
+}
+const inMinutes = (minutes: number) => new Date(Date.now() + minutes * MIN).toISOString()
+const submitPrivate = (desiredStartMinutes: number, desiredEndMinutes = desiredStartMinutes + 90) => {
+  const result = S().submitPrivateEvChargingRequest({ studentId: 'S-02', evId: 'PE-021', hubId: 'H1', desiredStart: inMinutes(desiredStartMinutes), desiredEnd: inMinutes(desiredEndMinutes) })
+  if (!result.ok) throw new Error(result.reason)
+  return result.requestId
+}
+
+describe('lập lịch theo thiết kế (UC-RES-03)', () => {
+  it('gửi yêu cầu không gán cổng; bộ lập lịch gán cổng công suất cao nhất cùng Hub', () => {
+    const id = submitPrivate(5)
+    expect(request(id).status).toBe('WAITING')
+    expect(request(id).chargingPointId).toBeUndefined()
+    expect(S().chargingPoints.filter((item) => item.status === 'ASSIGNED')).toHaveLength(0)
+    S().autoScheduleCharging('H1')
+    // CR-004 (pin 15%) đứng trước xe cá nhân 35% nên lấy cổng 11 kW
+    expect(request('CR-004')).toMatchObject({ status: 'SCHEDULED', chargingPointId: 'CP-H1-03' })
+    expect(request(id)).toMatchObject({ status: 'SCHEDULED', chargingPointId: 'CP-H1-01', scheduledStart: inMinutes(5) })
+    expect(request('CR-001').status).toBe('WAITING') // chỉ xếp lịch Hub được chọn
+  })
+
+  it('yêu cầu có giờ mong muốn còn xa chưa giữ cổng; vào khung 15 phút mới được xếp', () => {
+    const id = submitPrivate(60)
+    S().autoScheduleCharging()
+    expect(request(id).status).toBe('WAITING')
+    advanceLive(46)
+    S().autoScheduleCharging()
+    expect(request(id).status).toBe('SCHEDULED')
+  })
+
+  it('không xếp lịch xe chia sẻ đang lỗi / mất kết nối, không gán hai cổng cho một xe, không xếp sau khi hết khung giờ', () => {
+    S().setVehicleTelemetry('SM-019', { faultCode: 'ERR-BAT-09' })
+    expect(S().scheduleChargingRequest('CR-001', 'CP-H2-01')).toEqual({ ok: false, reason: 'VEHICLE_NOT_READY' })
+    useMobilityStore.setState((state) => ({ chargingRequests: [...state.chargingRequests, { ...request('CR-003'), requestId: 'CR-DUP' }] }))
+    expect(S().scheduleChargingRequest('CR-003', 'CP-H2-01')).toEqual({ ok: true })
+    expect(S().scheduleChargingRequest('CR-DUP', 'CP-H2-03')).toEqual({ ok: false, reason: 'VEHICLE_BUSY' })
+    const id = submitPrivate(5, 20)
+    advance(21)
+    expect(S().scheduleChargingRequest(id, 'CP-H1-01')).toEqual({ ok: false, reason: 'WINDOW_ENDED' })
+  })
+
+  it('ước tính giờ bắt đầu: Hub còn cổng trống bắt đầu ngay, H3 phải chờ cổng đang sạc', () => {
+    // SM-048 (55%) vừa cắm vào CP-H3-02 7,4 kW: cần (100 - 55) × 0,8 = 36 phút
+    useMobilityStore.setState((state) => ({ chargingRequests: state.chargingRequests.map((item) => item.requestId === 'CR-007' ? { ...item, scheduledStart: inMinutes(0) } : item) }))
+    const id = submitPrivate(30)
+    const starts = estimateChargingStarts(S().chargingRequests, S().chargingQueueOrder, S().chargingPoints)
+    expect(starts.get('CR-001')).toBe(inMinutes(0))
+    expect(starts.get('CR-005')).toBe(inMinutes(36))
+    expect(starts.get(id)).toBe(inMinutes(30)) // không sớm hơn giờ sinh viên mong muốn
+  })
+})
+
+describe('phiên sạc và giữ cổng (UC-OP-02)', () => {
+  it('sinh viên không cắm sạc trong 10 phút sau giờ bắt đầu → hết hạn, nhả cổng, ghi lịch sử', () => {
+    const id = submitPrivate(5)
+    S().scheduleChargingRequest(id, 'CP-H1-01')
+    expect(chargingHoldUntil(request(id))).toBe(inMinutes(15))
+    advanceLive(16)
+    expect(S().startCharging(id)).toEqual({ ok: false, reason: 'HOLD_EXPIRED' })
+    expect(S().expireChargingRequests()).toBe(1)
+    expect(request(id).status).toBe('EXPIRED')
+    expect(point('CP-H1-01')).toMatchObject({ status: 'AVAILABLE', vehicleId: undefined })
+    expect(S().chargingRequestEvents.filter((event) => event.requestId === id).map((event) => event.type)).toEqual(['SUBMITTED', 'SCHEDULED', 'EXPIRED'])
+  })
+
+  it('xe chia sẻ báo lỗi khi đang chờ cắm hoặc đang sạc → về hàng đợi, nhả cổng', () => {
+    S().scheduleChargingRequest('CR-001', 'CP-H2-01')
+    S().setVehicleTelemetry('SM-019', { faultCode: 'ERR-BAT-09' })
+    S().setVehicleTelemetry('SM-021', { heartbeatLost: true })
+    expect(S().expireChargingRequests()).toBe(2)
+    expect(request('CR-001')).toMatchObject({ status: 'WAITING', chargingPointId: undefined })
+    expect(request('CR-006')).toMatchObject({ status: 'WAITING', chargingPointId: undefined })
+    expect(point('CP-H2-01').status).toBe('AVAILABLE')
+    expect(point('CP-H2-02').status).toBe('AVAILABLE')
+    expect(S().autoScheduleCharging('H2')).toBe(1) // chỉ CR-003 còn đủ điều kiện
+  })
+
+  it('cổng lỗi: yêu cầu giữ thời điểm tạo nên không mất lượt', () => {
+    const createdAt = request('CR-002').createdAt
+    S().reportChargingPointFault('CP-H1-02', 'OVERHEAT')
+    expect(request('CR-002').createdAt).toBe(createdAt)
+    expect(S().incidents.at(-1)).toMatchObject({ assetId: 'CP-H1-02', faultCode: 'OVERHEAT', severity: 'HIGH' })
+    expect(S().reportChargingPointFault('CP-H1-02')).toBeUndefined() // không mở trùng sự cố
+  })
+})
+
+describe('cảnh báo sức chứa (UC-RES-01)', () => {
+  it('H3 đầy chỗ và hết cổng là CRITICAL, H2 vượt 85% là WARNING', () => {
+    const alerts = hubCapacityAlerts(S().hubs, S().chargingPoints)
+    expect(alerts[0]).toMatchObject({ severity: 'CRITICAL' })
+    expect(alerts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ hubId: 'H3', kind: 'PARKING', severity: 'CRITICAL', suggestedAction: 'REDISTRIBUTE_VEHICLES' }),
+      expect.objectContaining({ hubId: 'H3', kind: 'CHARGING', utilization: 100, suggestedAction: 'ADJUST_CHARGING_SCHEDULE' }),
+      expect.objectContaining({ hubId: 'H2', kind: 'PARKING', severity: 'WARNING' }),
+    ]))
+    expect(alerts.some((alert) => alert.hubId === 'H5')).toBe(false)
+    expect(chargingPointSummary(S().chargingPoints, 'H3')).toEqual({ total: 2, available: 0, assigned: 0, charging: 1, error: 1 })
+  })
+})
+
+describe('điều phối: tới Hub đích và khuyến nghị (UC-RES-02)', () => {
+  it('xe lỗi hoặc pin thấp khi tới nơi không được mở cho thuê', () => {
+    const [a, b, c] = eligibleAt('H2')
+    const result = S().createDispatchOrder({ sourceHubId: 'H2', destinationHubId: 'H5', vehicleIds: [a, b, c] })
+    if (!result.ok) throw new Error(result.reason)
+    S().setVehicleTelemetry(a, { faultCode: 'ERR-MOT-01' })
+    S().setVehicleTelemetry(b, { battery: 18 })
+    const h5 = { ...hub('H5') }
+    S().completeDispatchOrder(result.orderId)
+    expect(vehicle(a)).toMatchObject({ hubId: 'H5', status: 'UNAVAILABLE' })
+    expect(vehicle(b)).toMatchObject({ hubId: 'H5', status: 'PENDING_CHARGING' })
+    expect(vehicle(c)).toMatchObject({ hubId: 'H5', status: 'AVAILABLE' })
+    expect(S().incidents.at(-1)).toMatchObject({ assetId: a, severity: 'HIGH' })
+    expect(S().chargingRequests.filter((item) => item.vehicleId === b && item.status === 'WAITING')).toHaveLength(1)
+    expect(hub('H5')).toMatchObject({ occupiedSlots: h5.occupiedSlots + 3, incomingReserved: h5.incomingReserved - 3 })
+    expect(S().completeDispatchOrder(result.orderId)).toEqual({ ok: false, reason: 'INVALID_STATE' })
+  })
+
+  it('khuyến nghị điều phối còn đúng thì APPLIED, dữ liệu đổi thì STALE và không đổi gì', () => {
+    const ids = eligibleAt('H2').slice(0, 2)
+    const recommendation: SimulationRecommendation = {
+      recommendationId: 'KN-1', kind: 'DISPATCH', title: '', description: '', precheck: '', status: 'PROPOSED',
+      sourceHubId: 'H2', destinationHubId: 'H5', vehicleIds: ids, minSourceAvailable: 2 + DISPATCH_RULES.minSourceStock, minDestinationFree: 2,
+    }
+    S().simulateWalkInRentals('H2', eligibleAt('H2').length - 3)
+    const before = JSON.stringify({ vehicles: S().vehicles, hubs: S().hubs, orders: S().dispatchOrders })
+    const stale = S().applyDispatchRecommendation(recommendation)
+    expect(stale.status).toBe('STALE')
+    expect(JSON.stringify({ vehicles: S().vehicles, hubs: S().hubs, orders: S().dispatchOrders })).toBe(before)
+    S().resetDemo()
+    const applied = S().applyDispatchRecommendation(recommendation)
+    expect(applied).toMatchObject({ status: 'APPLIED' })
+    expect(S().dispatchOrders.at(-1)).toMatchObject({ origin: 'SIMULATION', vehicleIds: ids })
+  })
+
+  it('khuyến nghị ưu tiên sạc áp dụng tất cả hoặc không gì cả', () => {
+    const recommendation: SimulationRecommendation = {
+      recommendationId: 'KN-2', kind: 'CHARGING_PRIORITY', title: '', description: '', precheck: '', status: 'PROPOSED',
+      destinationHubId: 'H2', requestIds: ['CR-001', 'CR-003'],
+    }
+    S().setVehicleTelemetry('SM-011', { faultCode: 'ERR-BAT-09' })
+    expect(S().applyChargingPriorityRecommendation(recommendation).status).toBe('STALE')
+    expect(request('CR-001').status).toBe('WAITING')
+    S().setVehicleTelemetry('SM-011', { faultCode: null })
+    expect(S().applyChargingPriorityRecommendation(recommendation)).toEqual({ status: 'APPLIED', scheduledRequestIds: ['CR-001', 'CR-003'] })
+    expect(request('CR-001')).toMatchObject({ status: 'SCHEDULED', chargingPointId: 'CP-H2-01' })
+    expect(point('CP-H2-01')).toMatchObject({ status: 'ASSIGNED', vehicleId: 'SM-019' })
+  })
+
+  it('lệnh quá ETA + 30 phút được đánh dấu quá hạn', () => {
+    const result = S().createDispatchOrder({ sourceHubId: 'H2', destinationHubId: 'H5', vehicleIds: eligibleAt('H2').slice(0, 1) })
+    if (!result.ok) throw new Error(result.reason)
+    const order = () => S().dispatchOrders.find((item) => item.orderId === result.orderId)!
+    advance(44)
+    expect(isDispatchOverdue(order())).toBe(false)
+    advance(2)
+    expect(isDispatchOverdue(order())).toBe(true)
   })
 })
