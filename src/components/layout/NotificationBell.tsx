@@ -1,5 +1,5 @@
 // Top-bar notification bell (Figma: "Thanh công cụ"). Notifications are derived from store data, nothing new is stored:
-//   student  - private EV charging request events, vehicle holds and parking reservations of the demo student
+//   student  - private EV charging request events, vehicle holds and trips, parking reservations of the demo student
 //   operator - incidents that are not resolved yet
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
@@ -22,7 +22,7 @@ const chargingEventView: Record<ChargingRequestEventType, { title: string; tone:
   SUBMITTED: { title: 'Đã gửi yêu cầu sạc', tone: 'info' },
   SCHEDULED: { title: 'Yêu cầu sạc đã có lịch', tone: 'success' },
   SCHEDULE_CHANGED: { title: 'Lịch sạc đã thay đổi', tone: 'warn' },
-  RESCHEDULED: { title: 'Yêu cầu sạc được xếp lại', tone: 'warn' },
+  RESCHEDULED: { title: 'Lịch sạc đã thay đổi · đang xếp lại', tone: 'warn' },
   CHARGING: { title: 'Xe đang được sạc', tone: 'success' },
   FULFILLED: { title: 'Đã sạc xong', tone: 'success' },
   EXPIRED: { title: 'Yêu cầu sạc hết hạn', tone: 'danger' },
@@ -53,12 +53,16 @@ function useStudentNotifications(hubs: Hub[]): NotificationItem[] {
       const base = { to: '/student/trips', detail: `Xe ${reservation.vehicleId} · ${hubName(hubs, reservation.hubId)}` }
       if (reservation.status === 'RESERVED') items.push({ ...base, id: `${reservation.reservationId}-held`, at: reservation.createdAt, title: `Đang giữ xe đến ${formatTime(reservation.expiresAt)}`, tone: 'info' })
       if (reservation.status === 'EXPIRED') items.push({ ...base, id: `${reservation.reservationId}-expired`, at: reservation.expiresAt, title: 'Phiếu giữ xe đã hết hạn', tone: 'danger' })
+      if (reservation.status === 'COMPLETED' && reservation.returnedAt) items.push({ ...base, id: `${reservation.reservationId}-returned`, at: reservation.returnedAt,
+        title: reservation.returnOutcome === 'PENDING_CHARGING' ? 'Đã trả xe · xe chuyển sang Chờ sạc' : reservation.returnOutcome === 'UNAVAILABLE' || reservation.returnOutcome === 'DISCONNECTED' ? 'Đã trả xe · xe được chuyển kiểm tra' : 'Đã kết thúc hành trình',
+        detail: `Xe ${reservation.vehicleId} · trả tại ${hubName(hubs, reservation.returnHubId)}`, tone: reservation.returnOutcome === 'AVAILABLE' || !reservation.returnOutcome ? 'success' : 'warn' })
       if (reservation.status === 'CANCELLED' && reservation.cancelReason === 'VEHICLE_FAULT') items.push({ ...base, id: `${reservation.reservationId}-fault`, at: reservation.pickedUpAt ?? reservation.createdAt, title: 'Phiếu bị hủy do xe gặp lỗi', tone: 'danger' })
     }
     for (const reservation of parkingReservations) {
       if (reservation.studentId !== DEMO_STUDENT_ID) continue
       const base = { to: `/student/parking/${reservation.reservationId}`, detail: `${reservation.reservationId} · ${hubName(hubs, reservation.hubId)}` }
       if (reservation.status === 'SLOT_ASSIGNED') items.push({ ...base, id: `${reservation.reservationId}-slot`, at: reservation.checkedInAt ?? reservation.createdAt, title: `Đã cấp ô ${reservation.slotId ?? ''}`.trim(), tone: 'success' })
+      if (reservation.status === 'ARRIVED' || reservation.status === 'COMPLETED') items.push({ ...base, id: `${reservation.reservationId}-arrived`, at: reservation.checkedInAt ?? reservation.createdAt, title: `Check-in hoàn tất tại ô ${reservation.slotId ?? ''}`.trim(), tone: 'success' })
       if (reservation.status === 'CHECK_IN_FAILED') items.push({ ...base, id: `${reservation.reservationId}-failed`, at: reservation.checkedInAt ?? reservation.createdAt, title: reservation.failureReason ? failureMessage[reservation.failureReason] : 'Không cấp được ô', tone: 'danger' })
       if (reservation.status === 'EXPIRED') items.push({ ...base, id: `${reservation.reservationId}-expired`, at: reservation.slotHoldExpiresAt ?? reservation.expiresAt, title: 'Chỗ đỗ đã hết hạn giữ', tone: 'danger' })
     }
