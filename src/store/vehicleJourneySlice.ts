@@ -49,7 +49,7 @@ export interface VehicleTelemetryChange {
 export interface VehicleJourneySlice {
   vehicleReservations: VehicleReservation[]
   reserveSharedVehicle: (studentId: string, vehicleId: string) => ReserveVehicleResult
-  cancelVehicleReservation: (studentId: string, reservationId: string) => JourneyActionResult
+  cancelVehicleReservation: (studentId: string, reservationId: string, reason?: VehicleReservation['cancelReason']) => JourneyActionResult
   pickUpVehicle: (studentId: string, reservationId: string, scannedVehicleId: string) => PickUpResult
   pickUpVehicleWithUnlock: (studentId: string, reservationId: string, scannedVehicleId: string, unlockSucceeded: boolean) => PickUpWithUnlockResult
   reportPickupFault: (studentId: string, reservationId: string, faultCode?: string) => PickupFaultResult
@@ -144,12 +144,12 @@ export const createVehicleJourneySlice: StateCreator<MobilityState, [], [], Vehi
       return { ok: true, reservationId: reservation.reservationId }
     },
 
-    cancelVehicleReservation: (studentId, reservationId) => {
+    cancelVehicleReservation: (studentId, reservationId, reason = 'STUDENT') => {
       const { error, reservation } = findOwned(studentId, reservationId)
       if (error) return { ok: false, reason: error }
       if (reservation.status !== 'RESERVED') return { ok: false, reason: 'INVALID_STATE' }
       set((state) => ({
-        vehicleReservations: updateById(state.vehicleReservations, 'reservationId', reservationId, { status: 'CANCELLED' }),
+        vehicleReservations: updateById(state.vehicleReservations, 'reservationId', reservationId, { status: 'CANCELLED', cancelReason: reason }),
         vehicles: state.vehicles.map((vehicle) => vehicle.vehicleId === reservation.vehicleId && vehicle.status === 'RESERVED'
           ? { ...vehicle, status: 'AVAILABLE' } : vehicle),
       }))

@@ -129,10 +129,14 @@ export const createSeedData = () => {
   const parkingSlots: ParkingSlot[] = [
     ...Array.from({ length: 16 }, (_, index): ParkingSlot => {
       const slotId = `A-${String(index + 1).padStart(2, '0')}`
-      return { slotId, hubId: 'H1', ...(h1SlotStates[slotId] ?? { status: 'OCCUPIED', sensorStatus: 'ONLINE' }) }
+      const state = h1SlotStates[slotId] ?? { status: 'OCCUPIED' as const, sensorStatus: 'ONLINE' as const }
+      return {
+        slotId, hubId: 'H1', ...state,
+        lastSensorSignalAt: secondsAgo(state.sensorStatus === 'ONLINE' ? 3 : 60),
+      }
     }),
-    { slotId: 'B-07', hubId: 'H2', status: 'FREE', sensorStatus: 'ONLINE' },
-    { slotId: 'C-02', hubId: 'H3', status: 'OCCUPIED', sensorStatus: 'ONLINE', vehicleId: 'EV-02' },
+    { slotId: 'B-07', hubId: 'H2', status: 'FREE', sensorStatus: 'ONLINE', lastSensorSignalAt: secondsAgo(3) },
+    { slotId: 'C-02', hubId: 'H3', status: 'OCCUPIED', sensorStatus: 'ONLINE', lastSensorSignalAt: secondsAgo(3), vehicleId: 'EV-02' },
   ]
 
   const parkingReservations: ParkingReservation[] = [

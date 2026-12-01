@@ -35,6 +35,8 @@ export interface Vehicle {
 
 // One shared-vehicle booking; after the QR pickup the same record tracks the trip
 export type VehicleReservationStatus = 'RESERVED' | 'IN_USE' | 'COMPLETED' | 'EXPIRED' | 'CANCELLED'
+// Expiration is represented by status EXPIRED, not by a cancellation reason.
+export type VehicleReservationCancelReason = 'STUDENT' | 'VEHICLE_FAULT'
 export interface VehicleReservation {
   reservationId: string
   studentId: string
@@ -49,6 +51,7 @@ export interface VehicleReservation {
   returnedAt?: string
   returnHubId?: HubId
   returnOutcome?: VehicleStatus
+  cancelReason?: VehicleReservationCancelReason
 }
 
 export type ChargingRequestStatus =
@@ -109,6 +112,8 @@ export interface ParkingSlot {
   hubId: HubId
   status: ParkingSlotStatus
   sensorStatus: ParkingSensorStatus
+  // Timestamp of the latest simulated sensor reading or heartbeat.
+  lastSensorSignalAt: string
   vehicleId?: string
 }
 

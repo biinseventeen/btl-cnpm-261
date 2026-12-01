@@ -91,10 +91,14 @@ function TopBar({ role }: { role: Role }) {
       <span className="rounded-full bg-[#eaf0ee] px-3 py-1 text-xs font-medium text-[#5f716c]">Dữ liệu minh họa</span>
       <Link to={me.switchTo} className="rounded-full border border-[#d7e2de] px-3 py-1 text-xs font-semibold text-[#087f6a] hover:bg-[#e6f4ef]">Chuyển sang {me.switchLabel}</Link>
       <span className="font-semibold text-[#17332f]">VI / EN</span>
-      <span className="relative text-[#5f716c]" title={role === 'operator' ? `${openIncidents} sự cố đang mở` : 'Thông báo'}>
-        <Bell size={18} />
-        {role === 'operator' && openIncidents > 0 && <span className="absolute -right-1.5 -top-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-[#b42318] px-1 text-[10px] font-semibold text-white">{openIncidents}</span>}
-      </span>
+      {role === 'operator'
+        ? <Link to="/operator/incidents" aria-label={`Mở danh sách sự cố, ${openIncidents} sự cố đang mở`}
+            title={`${openIncidents} sự cố đang mở`}
+            className="relative rounded-md p-1 text-[#5f716c] hover:bg-[#f4f7f6] hover:text-[#087f6a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#087f6a]">
+            <Bell size={18} />
+            {openIncidents > 0 && <span className="absolute -right-1.5 -top-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-[#b42318] px-1 text-[10px] font-semibold text-white">{openIncidents}</span>}
+          </Link>
+        : <span className="relative text-[#5f716c]" title="Thông báo"><Bell size={18} /></span>}
       <span className="grid h-8 w-8 place-items-center rounded-full bg-[#e6f4ef] text-xs font-semibold text-[#087f6a]">{me.initials}</span>
       <span className="text-[#17332f]">{me.name}</span>
     </div>
