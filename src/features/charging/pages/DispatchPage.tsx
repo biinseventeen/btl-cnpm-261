@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { Check, X } from 'lucide-react'
 import { useMobilityStore } from '../../../store/useMobilityStore'
-import { DISPATCH_RULES, dispatchEta, isDispatchEligible, type CreateDispatchResult } from '../../../store/chargingSlice'
+import { DISPATCH_RULES, dispatchEta, isDispatchEligible, isDispatchOverdue, type CreateDispatchResult } from '../../../store/chargingSlice'
 import { hubFreeSlots, hubUtilization, nextCode } from '../../../store/storeUtils'
 import { Button, Card, CardTitle, DetailRow, KpiCard, Notice, PageHeader, Pill, SmallLabel, inputClass, tableHeadClass } from '../../../components/shared/ui'
 import { formatTime } from '../../../lib/format'
@@ -105,7 +105,7 @@ export default function DispatchPage() {
           <CardTitle title="Lệnh điều phối đang chạy" subtitle="Xác nhận bàn giao khi xe đã tới Hub đích" />
           {running.length === 0 ? <p className="text-sm text-[#5f716c]">Chưa có lệnh nào đang chạy.</p> :
             <ul>{running.map((order) => <li key={order.orderId} className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e4ece9] py-4 last:border-0">
-              <div><p className="font-semibold text-[#17332f]">{order.orderId} {order.origin === 'SIMULATION' && <Pill tone="purple">Từ mô phỏng</Pill>}</p>
+              <div><p className="font-semibold text-[#17332f]">{order.orderId} {order.origin === 'SIMULATION' && <Pill tone="purple">Từ mô phỏng</Pill>} {isDispatchOverdue(order, now) && <Pill tone="danger">Quá hạn ETA</Pill>}</p>
                 <p className="mt-1 text-sm text-[#5f716c]">{hubName(hubs, order.sourceHubId)} → {hubName(hubs, order.destinationHubId)} · {order.vehicleIds.length} xe · dự kiến tới {formatTime(dispatchEta(order))}</p>
                 <p className="mt-1 text-xs text-[#5f716c]">{order.vehicleIds.join(', ')}</p></div>
               <div className="flex gap-2">

@@ -23,6 +23,7 @@ export const CHARGING_RULES = {
   lookaheadMinutes: 15, // the auto scheduler only books requests whose desired start is this close
   fullBattery: 100,
   minutesPerPercentAt7kW: 0.8, // demo charging speed used for the expected start/finish times
+  minSessionMinutes: 5, // shortest charging session the estimate assumes
 }
 
 export const DISPATCH_RULES = {
@@ -110,7 +111,7 @@ export const hubChargingQueue = (requests: ChargingRequest[], manualOrder: strin
 
 // Minutes to bring a battery to full on a point of the given power
 export const chargingMinutes = (battery: number, powerKw: number) =>
-  Math.max(5, Math.ceil((CHARGING_RULES.fullBattery - battery) * CHARGING_RULES.minutesPerPercentAt7kW * (7.4 / Math.max(powerKw, 1))))
+  Math.max(CHARGING_RULES.minSessionMinutes, Math.ceil((CHARGING_RULES.fullBattery - battery) * CHARGING_RULES.minutesPerPercentAt7kW * (7.4 / Math.max(powerKw, 1))))
 
 // Until when a point stays held for a scheduled student request (no hold for SYSTEM vehicles already at the Hub)
 export const chargingHoldUntil = (request: ChargingRequest) =>
@@ -147,7 +148,9 @@ export const estimateChargingStarts = (requests: ChargingRequest[], manualOrder:
     const lanes = points.filter((point) => point.hubId === hubId && point.status !== 'ERROR').map((point) => {
       const current = requests.find((request) => request.chargingPointId === point.chargingPointId && (request.status === 'SCHEDULED' || request.status === 'CHARGING'))
       const start = current?.scheduledStart ? new Date(current.scheduledStart).getTime() : now
-      return { powerKw: point.powerKw, freeAt: current ? Math.max(now, start + chargingMinutes(current.battery, point.powerKw) * MINUTE) : now }
+      // The demo does not simulate charging progress: a point that is still busy frees up no sooner than the minimum session
+      const busyUntil = current ? Math.max(now + CHARGING_RULES.minSessionMinutes * MINUTE, start + chargingMinutes(current.battery, point.powerKw) * MINUTE) : now
+      return { powerKw: point.powerKw, freeAt: busyUntil }
     })
     if (lanes.length === 0) continue
     for (const request of queue) {

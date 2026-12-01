@@ -163,6 +163,14 @@ describe('lập lịch theo thiết kế (UC-RES-03)', () => {
   })
 })
 
+describe('ước tính giờ bắt đầu khi cổng còn bận', () => {
+  it('cổng vẫn đang sạc quá thời lượng dự kiến không được coi là trống ngay', () => {
+    // CR-007 trên CP-H3-02 bắt đầu 45 phút trước, theo tốc độ demo lẽ ra đã xong nhưng cổng vẫn CHARGING
+    const start = new Date(estimateChargingStarts(S().chargingRequests, S().chargingQueueOrder, S().chargingPoints).get('CR-005')!).getTime()
+    expect(start - Date.now()).toBeGreaterThanOrEqual(5 * 60 * 1000)
+  })
+})
+
 describe('phiên sạc và giữ cổng (UC-OP-02)', () => {
   it('sinh viên không cắm sạc trong 10 phút sau giờ bắt đầu → hết hạn, nhả cổng, ghi lịch sử', () => {
     const id = submitPrivate(5)
