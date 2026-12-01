@@ -14,6 +14,8 @@ const SCENARIO_CHIPS: SimulationScenarioType[] = ['DEMAND_SURGE', 'HUB_FULL', 'P
 
 // "+80%", "80", "-80 %" -> number; anything else -> NaN so validation rejects it
 const parseDemand = (text: string) => /^\s*[+-]?\d+(\.\d+)?\s*%?\s*$/.test(text) ? Number(text.replace(/[%\s+]/g, '')) : Number.NaN
+// Summary shows the parsed value as a signed percentage (Figma: "+80%", "-80%"); unparsable text is echoed as typed
+const demandLabel = (text: string) => { const value = parseDemand(text); return Number.isNaN(value) ? text || '—' : formatDemand(value) }
 
 export default function SimulationPage() {
   const now = useNow()
@@ -135,7 +137,7 @@ export default function SimulationPage() {
           <CardTitle title="Tóm tắt kịch bản" subtitle="Thông số đang được thiết lập" />
           <DetailRow label="Loại kịch bản" value={scenarioLabel[params.scenario]} />
           <DetailRow label="Hub trọng tâm" value={hubLabel(hubs.find((hub) => hub.hubId === params.hubId))} />
-          <DetailRow label="Mức tăng nhu cầu" value={<span className={error?.startsWith('Mức tăng') ? 'text-[#b42318]' : ''}>{demandText || '—'}</span>} />
+          <DetailRow label="Mức tăng nhu cầu" value={<span className={error?.startsWith('Mức tăng') ? 'text-[#b42318]' : ''}>{demandLabel(demandText)}</span>} />
           <DetailRow label="Thời gian" value={`${params.durationMinutes || '—'} phút`} />
           <DetailRow label="Phạm vi" value={`${scopeHubCount(params, hubs)} Hub`} />
           <DetailRow label="Snapshot" value={`${snapshot} · ${formatTime(snapshotAt)}`} />
