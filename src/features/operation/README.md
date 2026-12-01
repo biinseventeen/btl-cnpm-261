@@ -20,7 +20,7 @@
 
 - Giới hạn: mức tăng 0–300%, thời gian 15–120 phút, lượt thêm 0–200. Thời gian ước tính = 0,02 × số Hub × phút × (1 + mức tăng/100); trên 30 giây là TIMEOUT. Phạm vi khu vực = 3 Hub.
 - `simulate()` là hàm thuần trên snapshot; `runSimulation` không sửa dữ liệu thật (có test).
-- `applySimulationRecommendations` kiểm tra lại từng khuyến nghị với dữ liệu thật: đúng thì APPLIED (điều phối tạo lệnh `origin: 'SIMULATION'`), sai thì STALE kèm lý do. Số xe điều phối không vượt số chỗ trống thật của Hub đích lúc chạy.
+- `applySimulationRecommendations` kiểm tra lại từng khuyến nghị với dữ liệu thật: đúng thì APPLIED (điều phối tạo lệnh `origin: 'SIMULATION'`), sai thì STALE kèm lý do. Điều phối và ưu tiên sạc được giao cho `applyDispatchRecommendation` / `applyChargingPriorityRecommendation` của module charging; ghi chú áp dụng một phần lưu ở `appliedNote` và hiện trên thẻ khuyến nghị. Số xe điều phối không vượt số chỗ trống thật của Hub đích lúc chạy.
 - Bảng "7 xe vừa được thuê" trên màn kết quả dùng để diễn ca khuyến nghị đã cũ.
 
 Test: `src/store/operationSlice.test.ts`.
