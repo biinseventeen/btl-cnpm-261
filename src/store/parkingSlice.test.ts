@@ -17,6 +17,8 @@ const H1_BASE = initialSeed.hubs.find((item) => item.hubId === 'H1')!.occupiedSl
 const START = new Date('2026-11-26T08:00:00+07:00').getTime()
 const inMinutes = (minutes: number) => new Date(Date.now() + minutes * MINUTE).toISOString()
 const advance = (minutes: number) => vi.setSystemTime(Date.now() + minutes * MINUTE)
+// Moves time like the demo clock does: healthy sensors keep sending heartbeats meanwhile
+const advanceWithHeartbeat = (minutes: number) => { advance(minutes); S().tickParkingSensors() }
 
 const setSlots = (change: (slots: ParkingSlot[]) => ParkingSlot[]) => useMobilityStore.setState((state) => ({ parkingSlots: change(state.parkingSlots) }))
 const patchSlot = (slotId: string, patch: Partial<ParkingSlot>) => setSlots((slots) => slots.map((item) => item.slotId === slotId ? { ...item, ...patch } : item))
@@ -239,9 +241,9 @@ describe('sweepParkingExpiry', () => {
   it('gives the slot back after 10 minutes without a sensor confirmation (TC-PK-08)', () => {
     const id = reserve('S-02', 'H1', 60)
     S().checkInParking('S-02', id)
-    advance(10)
+    advanceWithHeartbeat(10)
     expect(S().sweepParkingExpiry()).toBe(0)
-    advance(1)
+    advanceWithHeartbeat(1)
     S().sweepParkingExpiry()
     expect(reservation(id)).toMatchObject({ status: 'HELD', slotId: undefined, slotHoldExpiresAt: undefined })
     expect(slot('A-12')).toMatchObject({ status: 'FREE', vehicleId: undefined })
@@ -251,9 +253,9 @@ describe('sweepParkingExpiry', () => {
 
   it('expires a slot hold that outlives the capacity hold', () => {
     const id = reserve('S-02', 'H1', 0)
-    advance(10)
+    advanceWithHeartbeat(10)
     S().checkInParking('S-02', id)
-    advance(11)
+    advanceWithHeartbeat(11)
     S().sweepParkingExpiry()
     expect(reservation(id).status).toBe('EXPIRED')
     expect(slot('A-12').status).toBe('FREE')
