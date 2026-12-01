@@ -48,9 +48,14 @@ function Sidebar({ role }: { role: Role }) {
   const hubs = useMobilityStore((s) => s.hubs)
   const vehicles = useMobilityStore((s) => s.vehicles)
   const resetDemo = useMobilityStore((s) => s.resetDemo)
-  const isActive = (item: NavItem) => item.to === '/operator'
-    ? pathname === '/operator'
-    : pathname.startsWith(item.to) || !!item.match?.some((path) => pathname.startsWith(path))
+  // Figma highlights "Hành trình của tôi" on the reserve screen (/student/vehicles/:id/reserve), not "Tìm xe & Hub"
+  const isReserve = /^\/student\/vehicles\/[^/]+\/reserve/.test(pathname)
+  const isActive = (item: NavItem) => {
+    if (item.to === '/operator') return pathname === '/operator'
+    if (item.to === '/student/vehicles') return pathname.startsWith(item.to) && !isReserve
+    if (item.to === '/student/trips' && isReserve) return true
+    return pathname.startsWith(item.to) || !!item.match?.some((path) => pathname.startsWith(path))
+  }
 
   return <aside className="flex w-full shrink-0 flex-col border-b border-[#e4ece9] bg-white px-5 py-6 lg:sticky lg:top-0 lg:h-screen lg:w-[232px] lg:border-b-0 lg:border-r">
     <Link to={role === 'student' ? '/student/vehicles' : '/operator'} className="flex items-center gap-2.5">

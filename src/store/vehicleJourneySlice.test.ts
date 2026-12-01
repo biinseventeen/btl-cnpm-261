@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useMobilityStore } from './useMobilityStore'
 import { findAlternativeVehicles, findReturnHubs, isReservable, JOURNEY_RULES } from './vehicleJourneySlice'
 import { hubFreeSlots } from './storeUtils'
+import { DEMO_OTHER_STUDENT_ID, DEMO_STUDENT_ID } from '../lib/demoUser'
 
 const S = () => useMobilityStore.getState()
 const vehicle = (id: string) => S().vehicles.find((item) => item.vehicleId === id)!
@@ -27,6 +28,14 @@ beforeEach(() => {
   S().resetDemo()
 })
 afterEach(() => vi.useRealTimers())
+
+describe('dữ liệu demo', () => {
+  it('sinh viên dùng cho nút demo VJ-03e chưa có phiếu mở nên giữ được xe trước sinh viên demo', () => {
+    const vehicleId = S().vehicles.find((item) => item.status === 'AVAILABLE' && item.battery > 20)!.vehicleId
+    expect(S().reserveSharedVehicle(DEMO_OTHER_STUDENT_ID, vehicleId).ok).toBe(true)
+    expect(S().reserveSharedVehicle(DEMO_STUDENT_ID, vehicleId).ok).toBe(false)
+  })
+})
 
 describe('đặt trước xe (VJ-03)', () => {
   it('giữ xe 15 phút và đánh mã VJ-YYMMDD-001', () => {
