@@ -57,28 +57,29 @@ function Sidebar({ role }: { role: Role }) {
     return pathname.startsWith(item.to) || !!item.match?.some((path) => pathname.startsWith(path))
   }
 
-  return <aside className="flex w-full shrink-0 flex-col border-b border-[#e4ece9] bg-white px-5 py-6 lg:sticky lg:top-0 lg:h-screen lg:w-[232px] lg:border-b-0 lg:border-r">
+  // Below lg (phones, Figma Mobile_* frames) the sidebar collapses to the logo and a scrollable row of links
+  return <aside className="flex w-full shrink-0 flex-col border-b border-[#e4ece9] bg-white px-4 py-4 sm:px-5 lg:sticky lg:top-0 lg:h-screen lg:w-[232px] lg:border-b-0 lg:border-r lg:py-6">
     <Link to={role === 'student' ? '/student/vehicles' : '/operator'} className="flex items-center gap-2.5">
       <span className="grid h-9 w-9 place-items-center rounded-lg bg-[#087f6a] text-white"><Zap size={18} /></span>
       <span><span className="block text-sm font-semibold text-[#17332f]">Smart E-Mobility</span><span className="block text-xs text-[#5f716c]">Hub · ĐHQG-HCM</span></span>
     </Link>
-    <span className="mt-6 w-fit rounded-full bg-[#eaf0ee] px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-[#5f716c]">{profile[role].badge}</span>
-    <nav className="mt-5 grid gap-2" aria-label="Điều hướng chính">
+    <span className="mt-6 hidden w-fit rounded-full bg-[#eaf0ee] px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-[#5f716c] lg:block">{profile[role].badge}</span>
+    <nav className="-mx-1 mt-3 flex gap-2 overflow-x-auto px-1 pb-1 lg:mx-0 lg:mt-5 lg:grid lg:overflow-visible lg:px-0 lg:pb-0" aria-label="Điều hướng chính">
       {navigation[role].map((item) => {
         const active = isActive(item)
         return <NavLink key={item.to} to={item.to} aria-current={active ? 'page' : undefined}
-          className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm transition ${active ? 'bg-[#e6f4ef] font-semibold text-[#087f6a]' : 'text-[#17332f] hover:bg-[#f4f7f6]'}`}>
+          className={`flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-sm transition lg:gap-3 lg:whitespace-normal lg:py-3 ${active ? 'bg-[#e6f4ef] font-semibold text-[#087f6a]' : 'text-[#17332f] hover:bg-[#f4f7f6]'}`}>
           <item.icon size={17} className={active ? 'text-[#087f6a]' : 'text-[#5f716c]'} /> {item.label}
         </NavLink>
       })}
     </nav>
-    <div className="mt-6 rounded-xl bg-[#f4f7f6] p-4 text-xs leading-5">
+    <div className="mt-6 hidden rounded-xl bg-[#f4f7f6] p-4 text-xs leading-5 lg:block">
       <p className="font-semibold text-[#17332f]">Khu đô thị ĐHQG-HCM</p>
       {role === 'student'
         ? <><p className="mt-1 text-[#5f716c]">{hubs.length} Hub kết nối học tập</p><Link to="/student/vehicles" className="mt-1 block font-medium text-[#087f6a] hover:underline">Tìm xe, đỗ xe và sạc</Link></>
         : <><p className="mt-1 text-[#5f716c]">{hubs.length} Hub · {vehicles.length} xe điện</p><p className="mt-1 font-medium text-[#087f6a]">Ca sáng · 06:00–14:00</p></>}
     </div>
-    <div className="mt-6 space-y-3 text-xs text-[#5f716c] lg:mt-auto">
+    <div className="mt-6 hidden space-y-3 text-xs text-[#5f716c] lg:mt-auto lg:block">
       <button type="button" onClick={resetDemo} className="flex items-center gap-2 font-medium text-[#17332f] hover:text-[#087f6a]"><RotateCcw size={14} /> Nạp lại dữ liệu demo</button>
       <p className="flex items-center gap-2"><CircleHelp size={14} /> Trung tâm hỗ trợ</p>
       <p>L01-N8 · Bản mockup học phần</p>
