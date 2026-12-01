@@ -75,7 +75,7 @@ describe('điều phối xe', () => {
     const ids = eligibleAt('H2')
     expect(S().createDispatchOrder({ sourceHubId: 'H2', destinationHubId: 'H2', vehicleIds: ids.slice(0, 1) })).toEqual({ ok: false, reason: 'SAME_HUB' })
     expect(S().createDispatchOrder({ sourceHubId: 'H2', destinationHubId: 'H5', vehicleIds: ids.slice(0, ids.length - DISPATCH_RULES.minSourceStock + 1) })).toEqual({ ok: false, reason: 'BELOW_MIN_STOCK' })
-    expect(S().createDispatchOrder({ sourceHubId: 'H2', destinationHubId: 'H3', vehicleIds: ids.slice(0, 1) })).toEqual({ ok: false, reason: 'DESTINATION_FULL' })
+    expect(S().createDispatchOrder({ sourceHubId: 'H2', destinationHubId: 'H3', vehicleIds: ids.slice(0, 1) })).toEqual({ ok: false, reason: 'DESTINATION_FULL', maxFeasible: 0 })
     expect(S().createDispatchOrder({ sourceHubId: 'H2', destinationHubId: 'H5', vehicleIds: ['SM-011'] })).toEqual({ ok: false, reason: 'VEHICLE_NOT_ELIGIBLE', vehicleIds: ['SM-011'] })
   })
 
@@ -246,18 +246,44 @@ describe('điều phối: tới Hub đích và khuyến nghị (UC-RES-02)', () 
     expect(S().dispatchOrders.at(-1)).toMatchObject({ origin: 'SIMULATION', vehicleIds: ids })
   })
 
-  it('khuyến nghị ưu tiên sạc áp dụng tất cả hoặc không gì cả', () => {
+  it('khuyến nghị ưu tiên sạc đã cũ: bỏ yêu cầu hỏng, áp dụng phần còn lại (TC-RES-11)', () => {
     const recommendation: SimulationRecommendation = {
       recommendationId: 'KN-2', kind: 'CHARGING_PRIORITY', title: '', description: '', precheck: '', status: 'PROPOSED',
       destinationHubId: 'H2', requestIds: ['CR-001', 'CR-003'],
     }
     S().setVehicleTelemetry('SM-011', { faultCode: 'ERR-BAT-09' })
-    expect(S().applyChargingPriorityRecommendation(recommendation).status).toBe('STALE')
-    expect(request('CR-001').status).toBe('WAITING')
-    S().setVehicleTelemetry('SM-011', { faultCode: null })
-    expect(S().applyChargingPriorityRecommendation(recommendation)).toEqual({ status: 'APPLIED', scheduledRequestIds: ['CR-001', 'CR-003'] })
+    const partial = S().applyChargingPriorityRecommendation(recommendation)
+    expect(partial).toMatchObject({ status: 'APPLIED', scheduledRequestIds: ['CR-001'] })
+    expect(partial.status === 'APPLIED' && partial.note).toContain('SM-011')
     expect(request('CR-001')).toMatchObject({ status: 'SCHEDULED', chargingPointId: 'CP-H2-01' })
     expect(point('CP-H2-01')).toMatchObject({ status: 'ASSIGNED', vehicleId: 'SM-019' })
+    expect(request('CR-003').status).toBe('WAITING')
+    expect(request('CR-003').chargingPointId).toBeUndefined()
+  })
+
+  it('khuyến nghị ưu tiên sạc STALE và không đổi gì khi không còn yêu cầu nào hợp lệ', () => {
+    const recommendation: SimulationRecommendation = {
+      recommendationId: 'KN-3', kind: 'CHARGING_PRIORITY', title: '', description: '', precheck: '', status: 'PROPOSED',
+      destinationHubId: 'H2', requestIds: ['CR-003'],
+    }
+    S().setVehicleTelemetry('SM-011', { faultCode: 'ERR-BAT-09' })
+    const pointsBefore = S().chargingPoints
+    expect(S().applyChargingPriorityRecommendation(recommendation).status).toBe('STALE')
+    expect(S().chargingPoints).toBe(pointsBefore)
+    S().setVehicleTelemetry('SM-011', { faultCode: null })
+    expect(S().applyChargingPriorityRecommendation(recommendation)).toEqual({ status: 'APPLIED', scheduledRequestIds: ['CR-003'], note: undefined })
+  })
+
+  it('Hub đích mất chỗ giữa lúc kiểm tra và xác nhận: trả số xe tối đa còn khả thi, không đổi gì (TC-RES-13)', () => {
+    const ready = eligibleAt('H2')
+    const free = 2
+    useMobilityStore.setState((state) => ({ hubs: state.hubs.map((item) => item.hubId === 'H5' ? { ...item, occupiedSlots: item.totalSlots - item.heldSlots - item.incomingReserved - free } : item) }))
+    const vehiclesBefore = S().vehicles
+    const incomingBefore = hub('H5').incomingReserved
+    const result = S().createDispatchOrder({ sourceHubId: 'H2', destinationHubId: 'H5', vehicleIds: ready.slice(0, 4) })
+    expect(result).toEqual({ ok: false, reason: 'DESTINATION_FULL', maxFeasible: free })
+    expect(S().vehicles).toBe(vehiclesBefore)
+    expect(hub('H5').incomingReserved).toBe(incomingBefore)
   })
 
   it('lệnh quá ETA + 30 phút được đánh dấu quá hạn', () => {

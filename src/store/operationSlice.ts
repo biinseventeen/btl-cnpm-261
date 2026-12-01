@@ -23,6 +23,8 @@ export interface RecommendationDecision {
   recommendationId: string
   status: 'APPLIED' | 'STALE'
   reason?: string
+  // Partial application warning (TC-RES-11)
+  note?: string
 }
 
 export const SIMULATION_LIMITS = {
@@ -333,40 +335,22 @@ export const createOperationSlice: StateCreator<MobilityState, [], [], Operation
       const hubName = (hubId?: string) => get().hubs.find((hub) => hub.hubId === hubId)?.name ?? hubId
       for (const recommendation of run.recommendations.filter((item) => recommendationIds.includes(item.recommendationId) && item.status === 'PROPOSED')) {
         const live = get()
-        const now = Date.now()
         let reason: string | undefined
-        if (recommendation.kind === 'DISPATCH') {
-          const eligible = live.vehicles.filter((vehicle) => vehicle.hubId === recommendation.sourceHubId && isDispatchEligible(vehicle, now))
-          const destination = live.hubs.find((hub) => hub.hubId === recommendation.destinationHubId)
-          const need = recommendation.vehicleIds?.length ?? 0
-          if (eligible.length < (recommendation.minSourceAvailable ?? 0)) {
-            reason = `${hubName(recommendation.sourceHubId)}: cần ít nhất ${recommendation.minSourceAvailable} xe, hiện còn ${eligible.length}`
-          } else if (!destination || hubFreeSlots(destination) < (recommendation.minDestinationFree ?? 0)) {
-            reason = `${hubName(recommendation.destinationHubId)}: cần ${recommendation.minDestinationFree} chỗ trống, hiện còn ${destination ? hubFreeSlots(destination) : 0}`
-          } else {
-            // Keep the previewed vehicles that are still eligible, top up with other eligible ones
-            const stillOk = (recommendation.vehicleIds ?? []).filter((id) => eligible.some((vehicle) => vehicle.vehicleId === id))
-            const extra = eligible.filter((vehicle) => !stillOk.includes(vehicle.vehicleId)).sort((a, b) => b.battery - a.battery).map((vehicle) => vehicle.vehicleId)
-            const result = live.createDispatchOrder({
-              sourceHubId: recommendation.sourceHubId!, destinationHubId: recommendation.destinationHubId!,
-              vehicleIds: [...stillOk, ...extra].slice(0, need), origin: 'SIMULATION',
-            })
-            if (!result.ok) reason = `Không tạo được lệnh điều phối (${result.reason})`
-          }
-        } else if (recommendation.kind === 'CHARGING_PRIORITY') {
-          const requests = (recommendation.requestIds ?? []).map((id) => live.chargingRequests.find((request) => request.requestId === id))
-          const freePoints = live.chargingPoints.filter((point) => point.hubId === recommendation.destinationHubId && point.status === 'AVAILABLE')
-          const gone = requests.find((request) => !request || request.status !== 'WAITING')
-          if (gone !== undefined || requests.length === 0) reason = `${gone?.vehicleId ?? 'Yêu cầu'} không còn ở trạng thái chờ sạc`
-          else if (freePoints.length < requests.length) reason = `${hubName(recommendation.destinationHubId)} chỉ còn ${freePoints.length} cổng trống`
-          else requests.forEach((request, index) => live.scheduleChargingRequest(request!.requestId, freePoints[index].chargingPointId))
+        let note: string | undefined
+        // Dispatch and charging recommendations are re-checked and committed by the Charging module (AGENTS.md §8)
+        if (recommendation.kind === 'DISPATCH' || recommendation.kind === 'CHARGING_PRIORITY') {
+          const result = recommendation.kind === 'DISPATCH'
+            ? live.applyDispatchRecommendation(recommendation)
+            : live.applyChargingPriorityRecommendation(recommendation)
+          if (result.status === 'STALE') reason = result.reason
+          else note = result.note
         } else {
           const destination = live.hubs.find((hub) => hub.hubId === recommendation.destinationHubId)
           if (!destination || hubFreeSlots(destination) < (recommendation.minDestinationFree ?? 0)) {
             reason = `${hubName(recommendation.destinationHubId)}: cần ít nhất ${recommendation.minDestinationFree} chỗ, hiện còn ${destination ? hubFreeSlots(destination) : 0}`
           }
         }
-        decisions.push({ recommendationId: recommendation.recommendationId, status: reason ? 'STALE' : 'APPLIED', reason })
+        decisions.push({ recommendationId: recommendation.recommendationId, status: reason ? 'STALE' : 'APPLIED', reason, note })
       }
       const decided = new Map(decisions.map((decision) => [decision.recommendationId, decision]))
       const decidedAt = nowIso()
@@ -375,7 +359,7 @@ export const createOperationSlice: StateCreator<MobilityState, [], [], Operation
           ...state.simulationRun,
           recommendations: state.simulationRun.recommendations.map((item) => {
             const decision = decided.get(item.recommendationId)
-            return decision ? { ...item, status: decision.status, staleReason: decision.reason, decidedAt } : item
+            return decision ? { ...item, status: decision.status, staleReason: decision.reason, appliedNote: decision.note, decidedAt } : item
           }),
         },
       } : {})

@@ -14,7 +14,9 @@ const createError = (result: Exclude<CreateDispatchResult, { ok: true }>) => {
     case 'SAME_HUB': return 'Hub nguồn và Hub đích phải khác nhau.'
     case 'HUB_NOT_FOUND': return 'Không tìm thấy Hub.'
     case 'NO_VEHICLES': return 'Chọn ít nhất một xe để điều phối.'
-    case 'DESTINATION_FULL': return 'Hub đích không đủ chỗ đỗ cho số xe đã chọn.'
+    case 'DESTINATION_FULL': return result.maxFeasible > 0
+      ? `Hub đích vừa thay đổi sức chứa, chỉ còn nhận tối đa ${result.maxFeasible} xe. Bỏ bớt xe rồi xác nhận lại.`
+      : 'Hub đích không còn chỗ trống. Chọn Hub đích khác.'
     case 'BELOW_MIN_STOCK': return `Hub nguồn phải giữ lại tối thiểu ${DISPATCH_RULES.minSourceStock} xe sẵn sàng.`
     case 'VEHICLE_NOT_ELIGIBLE': return `Xe ${result.vehicleIds.join(', ')} không còn đủ điều kiện (đã được thuê, pin thấp hoặc mất kết nối). Danh sách đã được làm mới.`
   }
