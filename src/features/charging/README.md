@@ -38,7 +38,7 @@ Phân hệ gồm UC-RES-01 (giám sát sức chứa, cảnh báo 85%), UC-RES-02
 - `moveChargingRequest` bắt buộc lý do ≥ 5 ký tự, lưu người thao tác, thời điểm, thứ tự cũ/mới.
 - Chỉ gán cổng `AVAILABLE`, cùng Hub. Ưu tiên cổng công suất cao. Từ chối khi: khung giờ mong muốn đã kết thúc (`WINDOW_ENDED`); xe chia sẻ không còn ở Hub, không ở `PENDING_CHARGING`, có mã lỗi hoặc mất heartbeat (`VEHICLE_NOT_READY`); xe đã có cổng khác (`VEHICLE_BUSY`).
 - Xếp lịch tự động chỉ giữ cổng cho yêu cầu có giờ mong muốn trong vòng 15 phút tới, để không chặn cổng hàng giờ. Gán thủ công thì Operator tự quyết.
-- `scheduledStart = max(bây giờ, desiredStart)`. `estimateChargingStarts(...)` ước tính giờ bắt đầu cho các yêu cầu còn chờ (tốc độ demo 0,8 phút/1% ở 7,4 kW).
+- `scheduledStart = max(bây giờ, desiredStart)`. `estimateChargingStarts(...)` ước tính giờ bắt đầu cho các yêu cầu còn chờ (tốc độ demo 0,8 phút/1% ở 7,4 kW). Cổng đang sạc được coi là rảnh sớm nhất sau `CHARGING_RULES.minSessionMinutes` (5 phút).
 
 **Phiên sạc**
 - `ASSIGNED` là giữ chỗ; chỉ sang `CHARGING` khi đúng xe kết nối (`startCharging`). Xe chia sẻ vẫn ở `PENDING_CHARGING` trong lúc sạc (theo hợp đồng dữ liệu hiện tại); Dashboard nhận biết xe đang sạc qua cổng `CHARGING`.
@@ -58,7 +58,8 @@ Phân hệ gồm UC-RES-01 (giám sát sức chứa, cảnh báo 85%), UC-RES-02
 
 **Áp dụng khuyến nghị What-if**
 - `applyDispatchRecommendation(rec)`: kiểm tra lại số xe đủ điều kiện ở nguồn (`minSourceAvailable`) và chỗ trống ở đích (`minDestinationFree`), giữ các xe trong bản xem trước còn hợp lệ, bổ sung xe khác nếu thiếu, tạo lệnh `origin: 'SIMULATION'`. Không còn đúng → `{ status: 'STALE', reason }`, không thay đổi dữ liệu.
-- `applyChargingPriorityRecommendation(rec)`: mọi yêu cầu trong khuyến nghị phải còn `WAITING`, xe còn sẵn sàng, Hub còn đủ cổng trống; gán tất cả trong một lần, thiếu một điều kiện thì `STALE` và không gán gì.
+- `applyChargingPriorityRecommendation(rec)`: áp dụng một phần (TC-RES-11). Bỏ các yêu cầu không còn `WAITING` hoặc xe không còn sẵn sàng, gán các yêu cầu còn hợp lệ vào cổng trống theo công suất, trả `APPLIED` kèm `note` ("Đã áp dụng một phần: …"). Chỉ `STALE` khi không còn yêu cầu hợp lệ nào hoặc Hub hết cổng trống.
+- `createDispatchOrder` trả `DESTINATION_FULL` kèm `maxFeasible` = min(chỗ trống ở đích, xe sẵn sàng ở nguồn − tồn tối thiểu) để UI gợi ý số xe tối đa (TC-RES-13).
 
 ## Dữ liệu mẫu dùng cho demo
 
@@ -71,7 +72,7 @@ Phân hệ gồm UC-RES-01 (giám sát sức chứa, cảnh báo 85%), UC-RES-02
 
 ## Kiểm thử
 
-`npm test` → `src/store/chargingSlice.test.ts` (20 test): thứ tự hàng đợi, điều chỉnh có lý do, gán cổng và các lỗi, không gán khi gửi, khung 15 phút, giữ cổng 10 phút, xe lỗi khi đang sạc, cổng lỗi giữ lượt, cảnh báo 85%, ước tính giờ bắt đầu, điều phối và bàn giao có kiểm tra xe, hủy lệnh, khuyến nghị `APPLIED`/`STALE`, lệnh quá hạn.
+`npm test` → `src/store/chargingSlice.test.ts` (23 test): thứ tự hàng đợi, điều chỉnh có lý do, gán cổng và các lỗi, không gán khi gửi, khung 15 phút, giữ cổng 10 phút, xe lỗi khi đang sạc, cổng lỗi giữ lượt, cảnh báo 85%, ước tính giờ bắt đầu, điều phối và bàn giao có kiểm tra xe, hủy lệnh, khuyến nghị `APPLIED` một phần/`STALE`, `maxFeasible` khi Hub đích đầy, lệnh quá hạn.
 
 ## Ghi chú cho UI (Lợi)
 
@@ -83,6 +84,8 @@ Các action mới trả thêm lý do lỗi; UI hiện chỉ kiểm tra `ok` nên
 | `VEHICLE_NOT_READY` | Xe không còn ở Hub, đang lỗi hoặc mất kết nối. |
 | `VEHICLE_BUSY` | Xe đã được gán ở cổng khác. |
 | `HOLD_EXPIRED` | Đã quá 10 phút giữ cổng, yêu cầu sẽ hết hạn. |
+
+Bảng lý do trên được dịch sẵn trong `features/charging/messages.ts` (`chargingFailureText`), dùng ở màn Hàng đợi và Hub & quản lý sạc.
 
 Có thể dùng thêm: `estimateChargingStarts` (cột "Dự kiến" trong hàng đợi), `chargingHoldUntil` (giờ hết giữ cổng), `hubCapacityAlerts` (khối cảnh báo sức chứa ở màn Hub & quản lý sạc theo Figma), `isDispatchOverdue` (lệnh quá hạn).
 

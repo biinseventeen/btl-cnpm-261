@@ -23,6 +23,7 @@ export const CHARGING_RULES = {
   lookaheadMinutes: 15, // the auto scheduler only books requests whose desired start is this close
   fullBattery: 100,
   minutesPerPercentAt7kW: 0.8, // demo charging speed used for the expected start/finish times
+  minSessionMinutes: 5, // shortest charging session the estimate assumes
 }
 
 export const DISPATCH_RULES = {
@@ -42,11 +43,13 @@ export type ChargingActionResult = { ok: true } | Fail<'NOT_FOUND' | 'INVALID_ST
 export type MoveQueueResult = { ok: true } | Fail<'NOT_IN_QUEUE' | 'SAME_POSITION' | 'REASON_REQUIRED' | 'INVALID_POSITION'>
 export type CreateDispatchResult =
   | { ok: true; orderId: string }
-  | Fail<'SAME_HUB' | 'HUB_NOT_FOUND' | 'NO_VEHICLES' | 'DESTINATION_FULL' | 'BELOW_MIN_STOCK'>
+  | Fail<'SAME_HUB' | 'HUB_NOT_FOUND' | 'NO_VEHICLES' | 'BELOW_MIN_STOCK'>
+  // TC-RES-13: the destination lost capacity since validation; maxFeasible is what still fits
+  | { ok: false; reason: 'DESTINATION_FULL'; maxFeasible: number }
   | { ok: false; reason: 'VEHICLE_NOT_ELIGIBLE'; vehicleIds: string[] }
 // Outcome of re-checking a What-if recommendation against live data (RES02RecommendationAdapter.apply)
 export type RecommendationApplyResult =
-  | { status: 'APPLIED'; orderId?: string; scheduledRequestIds?: string[] }
+  | { status: 'APPLIED'; orderId?: string; scheduledRequestIds?: string[]; note?: string }
   | { status: 'STALE'; reason: string }
 
 export interface CreateDispatchInput {
@@ -108,7 +111,7 @@ export const hubChargingQueue = (requests: ChargingRequest[], manualOrder: strin
 
 // Minutes to bring a battery to full on a point of the given power
 export const chargingMinutes = (battery: number, powerKw: number) =>
-  Math.max(5, Math.ceil((CHARGING_RULES.fullBattery - battery) * CHARGING_RULES.minutesPerPercentAt7kW * (7.4 / Math.max(powerKw, 1))))
+  Math.max(CHARGING_RULES.minSessionMinutes, Math.ceil((CHARGING_RULES.fullBattery - battery) * CHARGING_RULES.minutesPerPercentAt7kW * (7.4 / Math.max(powerKw, 1))))
 
 // Until when a point stays held for a scheduled student request (no hold for SYSTEM vehicles already at the Hub)
 export const chargingHoldUntil = (request: ChargingRequest) =>
@@ -145,7 +148,9 @@ export const estimateChargingStarts = (requests: ChargingRequest[], manualOrder:
     const lanes = points.filter((point) => point.hubId === hubId && point.status !== 'ERROR').map((point) => {
       const current = requests.find((request) => request.chargingPointId === point.chargingPointId && (request.status === 'SCHEDULED' || request.status === 'CHARGING'))
       const start = current?.scheduledStart ? new Date(current.scheduledStart).getTime() : now
-      return { powerKw: point.powerKw, freeAt: current ? Math.max(now, start + chargingMinutes(current.battery, point.powerKw) * MINUTE) : now }
+      // The demo does not simulate charging progress: a point that is still busy frees up no sooner than the minimum session
+      const busyUntil = current ? Math.max(now + CHARGING_RULES.minSessionMinutes * MINUTE, start + chargingMinutes(current.battery, point.powerKw) * MINUTE) : now
+      return { powerKw: point.powerKw, freeAt: busyUntil }
     })
     if (lanes.length === 0) continue
     for (const request of queue) {
@@ -403,7 +408,9 @@ export const createChargingSlice: StateCreator<MobilityState, [], [], ChargingSl
       if (notEligible.length > 0) return { ok: false, reason: 'VEHICLE_NOT_ELIGIBLE', vehicleIds: notEligible }
       const readyAtSource = state.vehicles.filter((vehicle) => vehicle.hubId === sourceHubId && isDispatchEligible(vehicle, now)).length
       if (readyAtSource - ids.length < DISPATCH_RULES.minSourceStock) return { ok: false, reason: 'BELOW_MIN_STOCK' }
-      if (hubFreeSlots(destination) < ids.length) return { ok: false, reason: 'DESTINATION_FULL' }
+      if (hubFreeSlots(destination) < ids.length) {
+        return { ok: false, reason: 'DESTINATION_FULL', maxFeasible: Math.max(0, Math.min(hubFreeSlots(destination), readyAtSource - DISPATCH_RULES.minSourceStock)) }
+      }
 
       const order: DispatchOrder = {
         orderId: nextCode('DSP', state.dispatchOrders.map((item) => item.orderId), now),
@@ -507,9 +514,9 @@ export const createChargingSlice: StateCreator<MobilityState, [], [], ChargingSl
       return result.ok ? { status: 'APPLIED', orderId: result.orderId } : { status: 'STALE', reason: `Không tạo được lệnh điều phối (${result.reason})` }
     },
 
-    // RES02RecommendationAdapter.apply for a CHARGING_PRIORITY recommendation: all listed requests must
-    // still be waiting and ready, and the Hub must still have enough free points; then they are booked
-    // together (all or nothing).
+    // RES02RecommendationAdapter.apply for a CHARGING_PRIORITY recommendation (TC-RES-11): requests that are
+    // no longer waiting or ready are dropped with a warning and the rest are booked in the recommended order
+    // on the Hub's free points. STALE (nothing changes) only when no request can be booked.
     applyChargingPriorityRecommendation: (recommendation) => {
       const state = get()
       const now = Date.now()
@@ -518,24 +525,31 @@ export const createChargingSlice: StateCreator<MobilityState, [], [], ChargingSl
       if (recommendation.kind !== 'CHARGING_PRIORITY' || !hubId || !recommendation.requestIds?.length) {
         return { status: 'STALE', reason: 'Khuyến nghị không phải ưu tiên sạc hợp lệ' }
       }
-      const requests = recommendation.requestIds.map((id) => state.chargingRequests.find((request) => request.requestId === id))
-      const gone = requests.find((request) => !request || request.status !== 'WAITING' || request.hubId !== hubId
-        || windowEnded(request, now) || !isChargingVehicleReady(request, state.vehicles, now))
-      if (gone !== undefined) return { status: 'STALE', reason: `${gone?.vehicleId ?? 'Yêu cầu'} không còn ở trạng thái chờ sạc` }
+      const listed = recommendation.requestIds.map((id) => ({ id, request: state.chargingRequests.find((request) => request.requestId === id) }))
+      const valid = listed.flatMap(({ request }) => request && request.status === 'WAITING' && request.hubId === hubId
+        && !windowEnded(request, now) && isChargingVehicleReady(request, state.vehicles, now) ? [request] : [])
+      const dropped = listed.filter(({ id }) => !valid.some((request) => request.requestId === id)).map(({ id, request }) => request?.vehicleId ?? id)
+      if (valid.length === 0) return { status: 'STALE', reason: `${dropped.join(', ')} không còn ở trạng thái chờ sạc` }
       const freePoints = state.chargingPoints.filter((point) => point.hubId === hubId && point.status === 'AVAILABLE')
         .sort((a, b) => b.powerKw - a.powerKw || a.chargingPointId.localeCompare(b.chargingPointId))
-      if (freePoints.length < requests.length) return { status: 'STALE', reason: `${hubName} chỉ còn ${freePoints.length} cổng trống` }
-      const plan = new Map(requests.map((request, index) => [request!.requestId, freePoints[index]]))
+      if (freePoints.length === 0) return { status: 'STALE', reason: `${hubName} không còn cổng trống` }
+      const booked = valid.slice(0, freePoints.length)
+      const noPoint = valid.slice(freePoints.length).map((request) => request.vehicleId)
+      const plan = new Map(booked.map((request, index) => [request.requestId, freePoints[index]]))
       const startOf = (request: ChargingRequest) => new Date(Math.max(now, request.desiredStart ? new Date(request.desiredStart).getTime() : now)).toISOString()
       set((current) => ({
         chargingRequests: current.chargingRequests.map((request) => plan.has(request.requestId)
           ? { ...request, status: 'SCHEDULED', chargingPointId: plan.get(request.requestId)!.chargingPointId, scheduledStart: startOf(request) } : request),
         chargingPoints: current.chargingPoints.map((point) => {
-          const owner = requests.find((request) => plan.get(request!.requestId)?.chargingPointId === point.chargingPointId)
+          const owner = booked.find((request) => plan.get(request.requestId)?.chargingPointId === point.chargingPointId)
           return owner ? { ...point, status: 'ASSIGNED', vehicleId: owner.vehicleId } : point
         }),
       }))
-      return { status: 'APPLIED', scheduledRequestIds: [...plan.keys()] }
+      const notes = [
+        dropped.length ? `bỏ ${dropped.join(', ')} vì không còn chờ sạc` : '',
+        noPoint.length ? `${noPoint.join(', ')} chờ cổng tiếp theo (${hubName} hết cổng trống)` : '',
+      ].filter(Boolean)
+      return { status: 'APPLIED', scheduledRequestIds: [...plan.keys()], note: notes.length ? `Đã áp dụng một phần: ${notes.join('; ')}.` : undefined }
     },
   }
 }

@@ -73,8 +73,8 @@ export default function SimulationResultPage() {
         <p className="mt-1 text-sm text-[#17332f]">Snapshot {run.snapshotId} · {formatDate(run.snapshotAt)} {snapshotTime} · {hubs.length} Hub / {vehicles.length} xe. Mô phỏng đã tính trên ảnh chụp độc lập, không thay đổi dữ liệu vận hành và không tự áp dụng khuyến nghị.</p></div>
     </div>
 
-    {decisions && decisions.length > 0 && <Notice tone={decisions.every((item) => item.status === 'APPLIED') ? 'success' : 'warn'} title={`Đã xử lý ${decisions.length} khuyến nghị`}>
-      {decisions.map((item) => <span key={item.recommendationId} className="block">{item.recommendationId}: {item.status === 'APPLIED' ? 'đã áp dụng vào dữ liệu thật' : `bị từ chối · ${item.reason}`}</span>)}
+    {decisions && decisions.length > 0 && <Notice tone={decisions.every((item) => item.status === 'APPLIED' && !item.note) ? 'success' : 'warn'} title={`Đã xử lý ${decisions.length} khuyến nghị`}>
+      {decisions.map((item) => <span key={item.recommendationId} className="block">{item.recommendationId}: {item.status === 'APPLIED' ? `đã áp dụng vào dữ liệu thật${item.note ? ` · ${item.note}` : ''}` : `bị từ chối · ${item.reason}`}</span>)}
       {appliedDispatch && <Link to="/operator/dispatch" className="mt-1 inline-block font-semibold underline">Xem lệnh điều phối vừa tạo</Link>}
     </Notice>}
 
@@ -158,6 +158,7 @@ export default function SimulationResultPage() {
             <div className={`mt-3 rounded-lg p-3 text-xs ${isStale ? 'bg-[#fde8e6] text-[#b42318]' : 'bg-[#f4f7f6] text-[#17332f]'}`}>
               <p className="font-semibold uppercase">{isStale ? 'Điều kiện không còn đúng' : 'Kiểm tra lại khi áp dụng'}</p>
               <p className="mt-1">{isStale ? item.staleReason : item.precheck}</p>
+              {item.appliedNote && <p className="mt-1 font-medium text-[#b54708]">{item.appliedNote}</p>}
             </div>
             <div className="mt-3">{isStale ? <Pill tone="danger">Đã cũ · không áp dụng</Pill> : item.status === 'APPLIED' ? <Pill tone="success">Đã áp dụng</Pill> : <Pill tone={proposedTag[item.kind].tone}>{proposedTag[item.kind].label}</Pill>}</div>
             <div className="mt-3"><Checkbox id={`rec-${item.recommendationId}`} checked={selected.includes(item.recommendationId)} onChange={() => item.status === 'PROPOSED' && toggle(item.recommendationId)} label={item.status === 'PROPOSED' ? 'Chọn khuyến nghị này' : 'Đã xử lý'} /></div>

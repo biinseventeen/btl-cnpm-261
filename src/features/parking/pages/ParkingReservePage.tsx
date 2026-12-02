@@ -117,8 +117,8 @@ export default function ParkingReservePage() {
                     <button key={item.hubId} type="button" onClick={() => { setHubId(item.hubId); setMessage(undefined) }}
                       className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-[#087f6a]">{item.name} · {availableCapacity(item)} chỗ trống</button>)}</div>}
                 </Notice>
-                : <Notice tone="success" title="Khung giờ này còn chỗ">
-                  Hiện tại {hub?.name}: {hub!.occupiedSlots + hub!.heldSlots + hub!.incomingReserved}/{hub?.totalSlots} đang dùng hoặc đã giữ, {available} chỗ trống. Hệ thống kiểm tra lại khi bạn xác nhận.
+                : <Notice tone="success" title={current?.status === 'EXPIRED' ? 'Có thể đặt lại' : 'Khung giờ này còn chỗ'}>
+                  Hiện tại {hub?.name}: {hub!.occupiedSlots + hub!.heldSlots + hub!.incomingReserved}/{hub?.totalSlots} đang dùng hoặc đã giữ, {available} chỗ trống. {current?.status === 'EXPIRED' ? 'Chọn giờ đến mới rồi xác nhận lại; hệ thống sẽ kiểm tra lại khi đặt.' : 'Hệ thống kiểm tra lại khi bạn xác nhận.'}
                 </Notice>}
             </div>
           </>}

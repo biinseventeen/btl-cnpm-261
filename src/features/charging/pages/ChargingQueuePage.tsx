@@ -2,12 +2,13 @@
 import { useState } from 'react'
 import { ArrowDown, ArrowUp, Wand2 } from 'lucide-react'
 import { useMobilityStore } from '../../../store/useMobilityStore'
-import { isHighPriority, orderChargingQueue, type MoveQueueResult } from '../../../store/chargingSlice'
+import { chargingHoldUntil, estimateChargingStarts, isHighPriority, orderChargingQueue, type ChargingActionResult, type MoveQueueResult } from '../../../store/chargingSlice'
 import type { ChargingRequest } from '../../../types'
 import { Button, Card, CardTitle, KpiCard, Notice, PageHeader, Pill, SmallLabel, inputClass, tableHeadClass } from '../../../components/shared/ui'
 import { formatTime } from '../../../lib/format'
 import { useNow } from '../../../lib/useNow'
 import ResourceTabs from '../components/ResourceTabs'
+import { chargingFailureText } from '../messages'
 
 const moveError: Record<Exclude<MoveQueueResult, { ok: true }>['reason'], string> = {
   NOT_IN_QUEUE: 'Yêu cầu không còn trong hàng đợi.',
@@ -39,6 +40,7 @@ export default function ChargingQueuePage() {
   const [message, setMessage] = useState<{ tone: 'success' | 'danger'; text: string }>()
 
   const queue = orderChargingQueue(requests, manualOrder)
+  const estimates = estimateChargingStarts(requests, manualOrder, points, now)
   const term = query.trim().toLowerCase()
   const visible = queue.map((request, index) => ({ request, position: index + 1 }))
     .filter(({ request }) => (hubId === 'ALL' || request.hubId === hubId)
@@ -68,9 +70,12 @@ export default function ChargingQueuePage() {
   const assign = () => {
     if (!selected) return
     const chosen = pointId || freePoints[0]?.chargingPointId
-    const result = chosen ? schedule(selected.requestId, chosen) : { ok: false as const }
-    setMessage(result.ok ? { tone: 'success', text: `Đã gán ${chosen} cho ${selected.vehicleId}. Cổng ở trạng thái Đã gán cho đến khi xe kết nối.` } : { tone: 'danger', text: 'Không gán được: Hub không còn cổng trống.' })
+    if (!chosen) { setMessage({ tone: 'danger', text: 'Không gán được: Hub không còn cổng trống.' }); return }
+    const result = schedule(selected.requestId, chosen)
+    setMessage(result.ok ? { tone: 'success', text: `Đã gán ${chosen} cho ${selected.vehicleId}. Cổng ở trạng thái Đã gán cho đến khi xe kết nối.` } : { tone: 'danger', text: `Không gán được ${chosen}: ${chargingFailureText(result)}` })
   }
+  const runSession = (result: ChargingActionResult, done: string) =>
+    setMessage(result.ok ? { tone: 'success', text: done } : { tone: 'danger', text: chargingFailureText(result) })
 
   return <div className="space-y-6">
     <PageHeader now={now} clockSuffix="Làm mới mỗi 5s" eyebrow="Quản lý tài nguyên · RES-03" title="Quản lý hàng đợi sạc"
@@ -101,14 +106,15 @@ export default function ChargingQueuePage() {
         <Card>
           <CardTitle title="Danh sách yêu cầu chờ sạc" subtitle="Thứ tự hiện tại · Pin thấp và thời gian chờ được xét theo chính sách ưu tiên" />
           {visible.length === 0 ? <p className="text-sm text-[#5f716c]">Không có yêu cầu nào đang chờ.</p> :
-            <div className="overflow-x-auto"><table className="w-full min-w-[600px] text-sm">
-              <thead className={tableHeadClass}><tr><th className="rounded-l-lg px-3 py-3">Vị trí</th><th>Phương tiện</th><th>Pin</th><th>Chờ</th><th>Ưu tiên</th><th className="rounded-r-lg">Điều chỉnh</th></tr></thead>
+            <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-sm">
+              <thead className={tableHeadClass}><tr><th className="rounded-l-lg px-3 py-3">Vị trí</th><th>Phương tiện</th><th>Pin</th><th>Chờ</th><th>Dự kiến</th><th>Ưu tiên</th><th className="rounded-r-lg">Điều chỉnh</th></tr></thead>
               <tbody>{visible.map(({ request, position }) => <tr key={request.requestId} onClick={() => select(request)}
                 className={`cursor-pointer border-b border-[#e4ece9] last:border-0 ${request.requestId === selected?.requestId ? 'bg-[#e6f4ef]' : 'hover:bg-[#f9fbfa]'}`}>
                 <td className="px-3 py-4 text-base font-semibold">{String(position).padStart(2, '0')}</td>
                 <td><p className="font-semibold">{request.vehicleId}</p><p className="text-xs text-[#5f716c]">{request.requestId} · {hubShort(request.hubId)}{request.source === 'STUDENT' && ' · xe cá nhân'}</p></td>
                 <td><span className="font-semibold">{request.battery}%</span>{request.batteryVerified === false && <span className="block text-xs text-[#946013]">chưa xác minh</span>}</td>
                 <td className="text-[#5f716c]">{waitMinutes(request)} phút</td>
+                <td className="text-[#5f716c]" title="Ước tính theo cổng đang bận và tốc độ sạc demo">{estimates.has(request.requestId) ? `~${formatTime(estimates.get(request.requestId))}` : '—'}</td>
                 <td>{isHighPriority(request) ? <Pill tone="warn">Cao</Pill> : <Pill tone="neutral">Thường</Pill>}</td>
                 <td className="space-x-2 whitespace-nowrap">
                   <button type="button" aria-label={`Đưa ${request.vehicleId} lên`} disabled={position === 1} onClick={(event) => { event.stopPropagation(); select(request, position - 1) }} className="rounded-full bg-[#f4f7f6] p-2 hover:bg-[#e6f4ef] disabled:opacity-30"><ArrowUp size={14} /></button>
@@ -127,14 +133,14 @@ export default function ChargingQueuePage() {
               <thead className={tableHeadClass}><tr><th className="rounded-l-lg px-3 py-3">Yêu cầu</th><th>Cổng</th><th>Bắt đầu</th><th>Trạng thái</th><th className="rounded-r-lg text-right">Thao tác</th></tr></thead>
               <tbody>{active.map((request) => <tr key={request.requestId} className="border-b border-[#e4ece9] last:border-0">
                 <td className="px-3 py-3"><p className="font-semibold">{request.vehicleId}</p><p className="text-xs text-[#5f716c]">{request.requestId}</p></td>
-                <td>{request.chargingPointId}</td><td className="text-[#5f716c]">{formatTime(request.scheduledStart)}</td>
+                <td>{request.chargingPointId}</td><td className="text-[#5f716c]">{formatTime(request.scheduledStart)}{chargingHoldUntil(request) && <span className="block text-xs">giữ cổng tới {formatTime(chargingHoldUntil(request))}</span>}</td>
                 <td>{request.status === 'CHARGING' ? <Pill tone="success">Đang sạc</Pill> : <Pill tone="info">Đã xếp lịch</Pill>}</td>
                 <td className="space-x-3 whitespace-nowrap text-right text-xs font-semibold">
                   {request.status === 'SCHEDULED' && <>
-                    <button type="button" onClick={() => startCharging(request.requestId)} className="text-[#087f6a] hover:underline">Xe kết nối</button>
+                    <button type="button" onClick={() => runSession(startCharging(request.requestId), `${request.vehicleId} đã kết nối ${request.chargingPointId}, bắt đầu sạc.`)} className="text-[#087f6a] hover:underline">Xe kết nối</button>
                     <button type="button" onClick={() => { reschedule(request.requestId); setMessage({ tone: 'success', text: `${request.requestId} quay lại hàng đợi, cổng ${request.chargingPointId} được nhả.` }) }} className="text-[#946013] hover:underline">Dời lịch</button>
                   </>}
-                  {request.status === 'CHARGING' && <button type="button" onClick={() => completeCharging(request.requestId)} className="text-[#087f6a] hover:underline">Kết thúc sạc</button>}
+                  {request.status === 'CHARGING' && <button type="button" onClick={() => runSession(completeCharging(request.requestId), `${request.vehicleId} đã sạc xong, cổng ${request.chargingPointId} trở lại Trống.`)} className="text-[#087f6a] hover:underline">Kết thúc sạc</button>}
                 </td>
               </tr>)}</tbody>
             </table></div>}

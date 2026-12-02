@@ -8,7 +8,7 @@ import { estimatedRangeKm, findAlternativeVehicles, isReservable, JOURNEY_RULES,
 import { Button, Card, CardTitle, DemoButton, DemoPanel, DetailRow, Notice, PageHeader, StatusTag } from '../../../components/shared/ui'
 import { formatShortDate, formatTime } from '../../../lib/format'
 import { vehicleTypeLabel } from '../../../lib/labels'
-import { DEMO_STUDENT_ID } from '../../../lib/demoUser'
+import { DEMO_OTHER_STUDENT_ID, DEMO_STUDENT_ID } from '../../../lib/demoUser'
 import { useNow } from '../../../lib/useNow'
 import { HoldTimeCard, SelectedVehicleCard, TicketCode } from '../components/JourneyCards'
 import { reserveErrorText } from '../journey'
@@ -108,7 +108,7 @@ export default function ReserveVehiclePage() {
           <div><p className="text-sm font-semibold">Lưu ý khi đặt trước</p><p className="mt-1 text-sm leading-6">Mỗi sinh viên chỉ giữ 1 xe tại một thời điểm. Bạn cần hoàn thành hoặc hủy đơn hiện tại trước khi đặt xe khác.</p></div>
         </div>
         <DemoPanel>
-          <DemoButton disabled={vehicle.status !== 'AVAILABLE'} onClick={() => reserve('S-07', vehicle.vehicleId)}>Sinh viên khác vừa giữ xe {vehicle.vehicleId}</DemoButton>
+          <DemoButton disabled={vehicle.status !== 'AVAILABLE'} onClick={() => reserve(DEMO_OTHER_STUDENT_ID, vehicle.vehicleId)}>Sinh viên khác vừa giữ xe {vehicle.vehicleId}</DemoButton>
         </DemoPanel>
       </div>
 
