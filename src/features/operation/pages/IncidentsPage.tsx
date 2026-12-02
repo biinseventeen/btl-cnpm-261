@@ -1,5 +1,6 @@
 // Sự cố vận hành (Figma Operations_Incident_Management_Screen 26:181)
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { Search } from 'lucide-react'
 import { useMobilityStore } from '../../../store/useMobilityStore'
 import { SEVERITY_RANK } from '../../../store/operationSlice'
@@ -36,6 +37,10 @@ export default function IncidentsPage() {
   const [selectedId, setSelectedId] = useState<string>()
   const [showHistory, setShowHistory] = useState(false)
   const [feedback, setFeedback] = useState<string>()
+  // The top-bar notification bell links here with ?incidentId=
+  const [searchParams] = useSearchParams()
+  const linkedId = searchParams.get('incidentId') ?? undefined
+  useEffect(() => { if (linkedId) setSelectedId(linkedId) }, [linkedId])
 
   const assetKind = (incident: OperationalIncident): AssetKind =>
     vehicles.some((item) => item.vehicleId === incident.assetId) ? 'VEHICLE'

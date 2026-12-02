@@ -1,10 +1,11 @@
 // Student and Operator workspaces (Figma: "Điều hướng" sidebar + "Thanh công cụ" top bar).
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import {
-  ArrowLeftRight, Bell, CircleHelp, LayoutGrid, MapPinned, ParkingSquare, PlugZap, Route, RotateCcw, ScanLine,
+  ArrowLeftRight, CircleHelp, LayoutGrid, MapPinned, ParkingSquare, PlugZap, Route, RotateCcw, ScanLine,
   TriangleAlert, Waypoints, Zap, type LucideIcon,
 } from 'lucide-react'
 import { useMobilityStore } from '../../store/useMobilityStore'
+import { NotificationBell } from './NotificationBell'
 
 type Role = 'student' | 'operator'
 
@@ -82,7 +83,6 @@ function Sidebar({ role }: { role: Role }) {
 
 function TopBar({ role }: { role: Role }) {
   const { pathname } = useLocation()
-  const openIncidents = useMobilityStore((s) => s.incidents.filter((incident) => incident.status !== 'RESOLVED').length)
   const crumb = role === 'student' ? 'Sinh viên / Khu đô thị ĐHQG-HCM' : operatorCrumbs.find(([prefix]) => pathname.startsWith(prefix))?.[1] ?? 'Vận hành'
   const me = profile[role]
   return <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e4ece9] bg-white px-4 py-4 sm:px-8 lg:h-20">
@@ -91,14 +91,7 @@ function TopBar({ role }: { role: Role }) {
       <span className="rounded-full bg-[#eaf0ee] px-3 py-1 text-xs font-medium text-[#5f716c]">Dữ liệu minh họa</span>
       <Link to={me.switchTo} className="rounded-full border border-[#d7e2de] px-3 py-1 text-xs font-semibold text-[#087f6a] hover:bg-[#e6f4ef]">Chuyển sang {me.switchLabel}</Link>
       <span className="font-semibold text-[#17332f]">VI / EN</span>
-      {role === 'operator'
-        ? <Link to="/operator/incidents" aria-label={`Mở danh sách sự cố, ${openIncidents} sự cố đang mở`}
-            title={`${openIncidents} sự cố đang mở`}
-            className="relative rounded-md p-1 text-[#5f716c] hover:bg-[#f4f7f6] hover:text-[#087f6a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#087f6a]">
-            <Bell size={18} />
-            {openIncidents > 0 && <span className="absolute -right-1.5 -top-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-[#b42318] px-1 text-[10px] font-semibold text-white">{openIncidents}</span>}
-          </Link>
-        : <span className="relative text-[#5f716c]" title="Thông báo"><Bell size={18} /></span>}
+      <NotificationBell role={role} />
       <span className="grid h-8 w-8 place-items-center rounded-full bg-[#e6f4ef] text-xs font-semibold text-[#087f6a]">{me.initials}</span>
       <span className="text-[#17332f]">{me.name}</span>
     </div>

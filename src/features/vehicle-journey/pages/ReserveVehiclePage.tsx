@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { Check, CircleAlert, Info, QrCode } from 'lucide-react'
 import { useMobilityStore } from '../../../store/useMobilityStore'
 import { nextCode } from '../../../store/storeUtils'
-import { estimatedRangeKm, isReservable, JOURNEY_RULES, type ReserveVehicleResult } from '../../../store/vehicleJourneySlice'
+import { estimatedRangeKm, findAlternativeVehicles, isReservable, JOURNEY_RULES, type ReserveVehicleResult } from '../../../store/vehicleJourneySlice'
 import { Button, Card, CardTitle, DemoButton, DemoPanel, DetailRow, Notice, PageHeader, StatusTag } from '../../../components/shared/ui'
 import { formatShortDate, formatTime } from '../../../lib/format'
 import { vehicleTypeLabel } from '../../../lib/labels'
@@ -33,8 +33,7 @@ export default function ReserveVehiclePage() {
   const hub = hubs.find((item) => item.hubId === vehicle.hubId)
   const holdEnd = now + JOURNEY_RULES.holdMinutes * 60 * 1000
   const previewCode = nextCode('VJ', reservations.map((item) => item.reservationId), now)
-  const alternatives = vehicles.filter((item) => item.hubId === vehicle.hubId && item.vehicleId !== vehicle.vehicleId && isReservable(item) && !item.faultCode)
-    .sort((a, b) => b.battery - a.battery).slice(0, 3)
+  const alternatives = findAlternativeVehicles(vehicles, vehicle.vehicleId, now).slice(0, 3)
 
   const confirm = (id: string) => {
     const result = reserve(DEMO_STUDENT_ID, id)
