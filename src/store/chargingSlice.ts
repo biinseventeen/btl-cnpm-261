@@ -66,6 +66,7 @@ export interface ChargingSlice {
   autoScheduleCharging: (hubId?: string) => number
   moveChargingRequest: (requestId: string, toPosition: number, reason: string) => MoveQueueResult
   startCharging: (requestId: string) => ChargingActionResult
+  tickChargingProgress: (now?: number) => number
   completeCharging: (requestId: string) => ChargingActionResult
   rescheduleChargingRequest: (requestId: string) => ChargingActionResult
   reportChargingPointFault: (chargingPointId: string, faultCode?: string) => string | undefined
@@ -231,7 +232,10 @@ export const createChargingSlice: StateCreator<MobilityState, [], [], ChargingSl
   const releasePoint = (chargingPointId?: string) => (points: ChargingPoint[]) => points.map((point) =>
     point.chargingPointId === chargingPointId && point.status !== 'ERROR' ? { ...point, status: 'AVAILABLE' as const, vehicleId: undefined } : point)
 
-  const backToQueue = (request: ChargingRequest): ChargingRequest => ({ ...request, status: 'WAITING', chargingPointId: undefined, scheduledStart: undefined })
+  const backToQueue = (request: ChargingRequest): ChargingRequest => ({
+    ...request, status: 'WAITING', chargingPointId: undefined, scheduledStart: undefined,
+    chargingStartedAt: undefined, chargingStartBattery: undefined,
+  })
 
   return {
     chargingQueueOrder: [],
@@ -306,11 +310,54 @@ export const createChargingSlice: StateCreator<MobilityState, [], [], ChargingSl
       const holdUntil = chargingHoldUntil(request)
       if (holdUntil && now > new Date(holdUntil).getTime()) return { ok: false, reason: 'HOLD_EXPIRED' }
       if (!isChargingVehicleReady(request, state.vehicles, now)) return { ok: false, reason: 'VEHICLE_NOT_READY' }
+      const connectedBattery = request.source === 'SYSTEM'
+        ? state.vehicles.find((vehicle) => vehicle.vehicleId === request.vehicleId)?.battery
+        : state.privateEVs.find((ev) => ev.evId === request.vehicleId)?.battery
+      const startBattery = connectedBattery ?? request.battery
       set((current) => ({
-        chargingRequests: updateById(current.chargingRequests, 'requestId', requestId, { status: 'CHARGING' }),
+        chargingRequests: updateById(current.chargingRequests, 'requestId', requestId, {
+          status: 'CHARGING', chargingStartedAt: new Date(now).toISOString(), chargingStartBattery: startBattery,
+        }),
         chargingPoints: updateById(current.chargingPoints, 'chargingPointId', point.chargingPointId, { status: 'CHARGING', vehicleId: request.vehicleId }),
       }))
       return { ok: true }
+    },
+
+    // Simulate battery progress using the same rate as estimateChargingStarts.
+    tickChargingProgress: (now = Date.now()) => {
+      const state = get()
+      const at = new Date(now).toISOString()
+      const updates = state.chargingRequests.flatMap((request) => {
+        if (request.status !== 'CHARGING' || !request.chargingStartedAt || request.chargingStartBattery === undefined) return []
+        const point = state.chargingPoints.find((item) => item.chargingPointId === request.chargingPointId)
+        if (!point || point.status !== 'CHARGING' || point.vehicleId !== request.vehicleId) return []
+        if (!isChargingVehicleReady(request, state.vehicles, now)) return []
+
+        const elapsedMinutes = Math.max(0, now - new Date(request.chargingStartedAt).getTime()) / MINUTE
+        const ratePerMinute = point.powerKw / 7.4 / CHARGING_RULES.minutesPerPercentAt7kW
+        const battery = Math.min(CHARGING_RULES.fullBattery,
+          Math.round((request.chargingStartBattery + elapsedMinutes * ratePerMinute) * 10) / 10)
+        return battery > request.battery ? [{ requestId: request.requestId, vehicleId: request.vehicleId, source: request.source, battery }] : []
+      })
+      if (updates.length === 0) return 0
+
+      const batteryByRequest = new Map(updates.map((item) => [item.requestId, item.battery]))
+      const batteryByVehicle = new Map(updates.map((item) => [item.vehicleId, item.battery]))
+      set((current) => ({
+        chargingRequests: current.chargingRequests.map((request) => {
+          const battery = batteryByRequest.get(request.requestId)
+          return battery === undefined ? request : { ...request, battery, batteryVerified: true }
+        }),
+        vehicles: current.vehicles.map((vehicle) => {
+          const battery = batteryByVehicle.get(vehicle.vehicleId)
+          return battery === undefined ? vehicle : { ...vehicle, battery, lastHeartbeat: at }
+        }),
+        privateEVs: current.privateEVs.map((ev) => {
+          const battery = batteryByVehicle.get(ev.evId)
+          return battery === undefined ? ev : { ...ev, battery, lastTelemetryAt: at }
+        }),
+      }))
+      return updates.length
     },
 
     // ChargingSessionManager.onChargingCompleted: request fulfilled, point released, vehicle back in service
@@ -320,7 +367,9 @@ export const createChargingSlice: StateCreator<MobilityState, [], [], ChargingSl
       if (request.status !== 'CHARGING') return { ok: false, reason: 'INVALID_STATE' }
       const now = new Date().toISOString()
       set((state) => ({
-        chargingRequests: updateById(state.chargingRequests, 'requestId', requestId, { status: 'FULFILLED' }),
+        chargingRequests: updateById(state.chargingRequests, 'requestId', requestId, {
+          status: 'FULFILLED', battery: CHARGING_RULES.fullBattery, batteryVerified: true,
+        }),
         chargingPoints: releasePoint(request.chargingPointId)(state.chargingPoints),
         vehicles: state.vehicles.map((vehicle) => vehicle.vehicleId !== request.vehicleId ? vehicle : {
           ...vehicle, battery: CHARGING_RULES.fullBattery,

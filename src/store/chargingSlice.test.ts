@@ -110,7 +110,11 @@ const MIN = 60 * 1000
 const advance = (minutes: number) => vi.setSystemTime(Date.now() + minutes * MIN)
 // The app sends vehicle heartbeats every 5 seconds (demo clock); step minute by minute to keep them alive
 const advanceLive = (minutes: number) => {
-  for (let step = 0; step < minutes; step += 1) { advance(1); S().tickVehicleTelemetry() }
+  for (let step = 0; step < minutes; step += 1) {
+    advance(1)
+    S().tickVehicleTelemetry()
+    S().tickChargingProgress()
+  }
 }
 const inMinutes = (minutes: number) => new Date(Date.now() + minutes * MIN).toISOString()
 const submitPrivate = (desiredStartMinutes: number, desiredEndMinutes = desiredStartMinutes + 90) => {
@@ -118,6 +122,31 @@ const submitPrivate = (desiredStartMinutes: number, desiredEndMinutes = desiredS
   if (!result.ok) throw new Error(result.reason)
   return result.requestId
 }
+
+describe('tiến độ phiên sạc', () => {
+  it('tăng pin xe dùng chung theo thời gian và công suất cổng', () => {
+    expect(S().scheduleChargingRequest('CR-001', 'CP-H2-01').ok).toBe(true)
+    expect(S().startCharging('CR-001').ok).toBe(true)
+
+    advanceLive(2)
+
+    // CP-H2-01 is 11 kW, so the rate is scaled from the 7.4 kW baseline.
+    expect(request('CR-001')).toMatchObject({ status: 'CHARGING', battery: 15.7, batteryVerified: true })
+    expect(vehicle('SM-019')).toMatchObject({ battery: 15.7, status: 'PENDING_CHARGING' })
+    expect(point('CP-H2-01').status).toBe('CHARGING')
+  })
+
+  it('cập nhật pin và telemetry của xe cá nhân trong phiên sạc', () => {
+    const id = submitPrivate(0)
+    expect(S().scheduleChargingRequest(id, 'CP-H1-01').ok).toBe(true)
+    expect(S().startCharging(id).ok).toBe(true)
+
+    advanceLive(2)
+
+    expect(request(id)).toMatchObject({ status: 'CHARGING', battery: 37.5, batteryVerified: true })
+    expect(S().privateEVs.find((ev) => ev.evId === 'PE-021')?.battery).toBe(37.5)
+  })
+})
 
 describe('lập lịch theo thiết kế (UC-RES-03)', () => {
   it('gửi yêu cầu không gán cổng; bộ lập lịch gán cổng công suất cao nhất cùng Hub', () => {

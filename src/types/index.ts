@@ -71,6 +71,8 @@ export interface ChargingRequest {
   battery: number
   status: ChargingRequestStatus
   createdAt: string
+  chargingStartedAt?: string
+  chargingStartBattery?: number
   scheduledStart?: string
   chargingPointId?: string
   // Private EV requests (source STUDENT): vehicleId holds the PrivateEV evId
