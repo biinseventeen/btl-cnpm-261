@@ -34,17 +34,17 @@ Phân hệ gồm UC-RES-01 (giám sát sức chứa, cảnh báo 85%), UC-RES-02
 
 **Hàng đợi và lập lịch**
 - Gửi yêu cầu (trả xe pin thấp ở Vehicle Journey, xe cá nhân ở Private EV) chỉ đưa vào hàng đợi `WAITING`, **không gán cổng**. Cổng được gán khi Operator bấm "Xếp lịch tự động" / "Gán cổng", hoặc khi áp dụng khuyến nghị ưu tiên sạc.
-- Thứ tự: pin hiệu lực thấp hơn trước (pin nhập tay chưa xác minh tính tối thiểu 21%, nên không được ưu tiên cao), rồi chờ lâu hơn, rồi mã yêu cầu. Thứ tự đã chỉnh tay được giữ, yêu cầu mới chèn theo quy tắc.
+- Thứ tự: yêu cầu có pin **đã xác minh ≤ 20%** đứng trước (pin thấp hơn trước, rồi chờ lâu hơn); các yêu cầu còn lại, gồm pin nhập tay chưa xác minh, là ưu tiên thường và xếp theo thời gian chờ rồi mã yêu cầu. Giá trị pin nhập tay không tự nhận ưu tiên pin thấp.
 - `moveChargingRequest` bắt buộc lý do ≥ 5 ký tự, lưu người thao tác, thời điểm, thứ tự cũ/mới.
 - Chỉ gán cổng `AVAILABLE`, cùng Hub. Ưu tiên cổng công suất cao. Từ chối khi: khung giờ mong muốn đã kết thúc (`WINDOW_ENDED`); xe chia sẻ không còn ở Hub, không ở `PENDING_CHARGING`, có mã lỗi hoặc mất heartbeat (`VEHICLE_NOT_READY`); xe đã có cổng khác (`VEHICLE_BUSY`).
 - Xếp lịch tự động chỉ giữ cổng cho yêu cầu có giờ mong muốn trong vòng 15 phút tới, để không chặn cổng hàng giờ. Gán thủ công thì Operator tự quyết.
 - `scheduledStart = max(bây giờ, desiredStart)`. `estimateChargingStarts(...)` ước tính giờ bắt đầu cho các yêu cầu còn chờ (tốc độ demo 0,8 phút/1% ở 7,4 kW). Cổng đang sạc được coi là rảnh sớm nhất sau `CHARGING_RULES.minSessionMinutes` (5 phút).
-- Trong phiên `CHARGING`, demo clock cập nhật pin mỗi 5 giây theo cùng tốc độ 0,8 phút/1% ở 7,4 kW, tỷ lệ thuận với công suất cổng. Operator vẫn có thể kết thúc phiên sớm; thao tác kết thúc mô phỏng pin đầy.
+- Trong phiên `CHARGING`, demo clock cập nhật pin mỗi 5 giây theo cùng tốc độ 0,8 phút/1% ở 7,4 kW, tỷ lệ thuận với công suất cổng. Phiên tự hoàn tất và nhả cổng ở ngưỡng demo 95%; Operator vẫn có thể kết thúc phiên thủ công sớm, thao tác này mô phỏng pin đầy 100%.
 
 **Phiên sạc**
 - `ASSIGNED` là giữ chỗ; chỉ sang `CHARGING` khi đúng xe kết nối (`startCharging`). Xe chia sẻ vẫn ở `PENDING_CHARGING` trong lúc sạc (theo hợp đồng dữ liệu hiện tại); Dashboard nhận biết xe đang sạc qua cổng `CHARGING`.
 - Cổng giữ cho xe cá nhân đến `scheduledStart + 10 phút` (`chargingHoldUntil`). Quá hạn mà chưa cắm: yêu cầu `EXPIRED`, cổng trả về `AVAILABLE`; sinh viên thấy sự kiện "Hết hạn" trong lịch sử.
-- `completeCharging`: yêu cầu `FULFILLED`, cổng `AVAILABLE`, pin 100%, xe chia sẻ không lỗi về `AVAILABLE`.
+- Phiên tự hoàn tất ở 95%: yêu cầu `FULFILLED`, cổng `AVAILABLE`, pin được giữ ở 95%, xe chia sẻ khỏe mạnh về `AVAILABLE`. `completeCharging` thủ công mô phỏng kết thúc ở 100%.
 - `reportChargingPointFault`: cổng `ERROR`, yêu cầu đang dùng cổng quay lại hàng đợi và **giữ nguyên thời điểm tạo** (không mất lượt), mở incident mức HIGH; báo lỗi lần hai trên cổng đã lỗi không mở trùng. Khôi phục qua màn Sự cố (`restoreIncidentAsset` → `restoreChargingPoint`).
 - `expireChargingRequests` chạy định kỳ: yêu cầu chờ quá `desiredEnd` → `EXPIRED`; sinh viên không đến → `EXPIRED`; xe chia sẻ đang chờ cắm hoặc đang sạc mà báo lỗi / mất heartbeat / rời Hub → về hàng đợi, nhả cổng.
 

@@ -33,7 +33,7 @@ export const useMobilityStore = create<MobilityState>()((set, get, api) => ({
   ...createChargingSlice(set, get, api),
   ...createOperationSlice(set, get, api),
   ...initialSeed,
-  resetDemo: () => set(createSeedData()),
+  resetDemo: () => set({ ...createSeedData(), dailyOperationsReports: [] }),
 }))
 
 watchChargingRequests(useMobilityStore)

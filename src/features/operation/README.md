@@ -12,6 +12,8 @@
 | `/operator/simulation` | Cấu hình kịch bản, tham số sai (E1), quá 30 giây (E2) | `26:363`, `69:2`, `69:158` |
 | `/operator/simulation/result` | Kết quả và khuyến nghị, khuyến nghị đã cũ | `148:2`, `148:311` |
 
+Dashboard tự tạo một snapshot báo cáo vận hành lúc 23:59 theo giờ địa phương khi app đang chạy. Báo cáo hiển thị tổng Hub, xe sẵn sàng/đang dùng, phiên sạc/yêu cầu chờ, sự cố chưa đóng và sức chứa đỗ đã dùng. Báo cáo giữ trong Zustand memory, tối đa 14 ngày và được xóa khi nạp lại dữ liệu demo hoặc tải lại app.
+
 ## Sự cố
 
 `raiseIncident` đánh mã `INC-xxx`, có lịch sử. Luồng: OPEN → `notifyTechnician` → `acknowledgeIncident` (IN_PROGRESS) → `restoreIncidentAsset` (RESOLVED và khôi phục tài nguyên: xe về AVAILABLE hoặc Chờ sạc kèm yêu cầu sạc nếu pin ≤ 20%; cổng sạc về Trống; cảm biến ô đỗ về ONLINE). `resolveIncident` chỉ đóng phiếu, không đụng tài nguyên.

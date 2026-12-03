@@ -6,7 +6,7 @@ import { hubCapacityAlerts, isDispatchEligible } from '../../../store/chargingSl
 import { SEVERITY_RANK } from '../../../store/operationSlice'
 import type { Hub } from '../../../types'
 import { BarRow, Card, CardTitle, KpiCard, PageHeader, Pill, tableHeadClass, type PillTone } from '../../../components/shared/ui'
-import { formatTime } from '../../../lib/format'
+import { formatDateTime, formatTime } from '../../../lib/format'
 import { hubName, severityView } from '../../../lib/labels'
 import { useNow } from '../../../lib/useNow'
 import { recentActivity } from '../activity'
@@ -18,6 +18,7 @@ export default function OverviewPage() {
   const now = useNow()
   const state = useMobilityStore()
   const { hubs, vehicles, chargingPoints, incidents } = state
+  const dailyReport = state.dailyOperationsReports.at(-1)
 
   const ready = vehicles.filter((vehicle) => isDispatchEligible(vehicle, now))
   const count = (status: string) => vehicles.filter((vehicle) => vehicle.status === status).length
@@ -58,6 +59,19 @@ export default function OverviewPage() {
         <p className="mt-1 text-sm text-[#17332f]">{capacityAlerts.map((alert) => `${hubName(hubs, alert.hubId)} đạt ${alert.utilization}% ${alert.kind === 'PARKING' ? 'công suất đỗ' : 'cổng sạc'}`).join(' · ')}. Kiểm tra và cân nhắc điều phối.</p></div>
       <Link to="/operator/dispatch" className="rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-[#946013] hover:underline">{capacityAlerts.length} cảnh báo · Điều phối</Link>
     </div>}
+
+    <Card>
+      <CardTitle title="Báo cáo vận hành cuối ngày" subtitle={dailyReport
+        ? `Snapshot ${dailyReport.reportDate} · tạo lúc ${formatDateTime(dailyReport.generatedAt)}`
+        : 'Tự động tạo lúc 23:59 theo giờ địa phương khi ứng dụng đang chạy.'} />
+      {dailyReport ? <div className="grid gap-3 text-sm sm:grid-cols-2 xl:grid-cols-4">
+        <p><span className="text-[#5f716c]">Hub:</span> <strong>{dailyReport.totalHubs}</strong></p>
+        <p><span className="text-[#5f716c]">Xe sẵn sàng / đang dùng:</span> <strong>{dailyReport.availableVehicles} / {dailyReport.inUseVehicles}</strong></p>
+        <p><span className="text-[#5f716c]">Phiên sạc / yêu cầu chờ:</span> <strong>{dailyReport.chargingSessions} / {dailyReport.waitingChargingRequests}</strong></p>
+        <p><span className="text-[#5f716c]">Sự cố chưa đóng:</span> <strong>{dailyReport.openIncidents}</strong></p>
+        <p className="sm:col-span-2"><span className="text-[#5f716c]">Sức chứa đỗ đã dùng:</span> <strong>{dailyReport.occupiedParkingSlots} / {dailyReport.totalParkingSlots}</strong></p>
+      </div> : <p className="text-sm text-[#5f716c]">Báo cáo là snapshot dữ liệu mock trong phiên demo và được làm mới lại khi nạp lại dữ liệu demo.</p>}
+    </Card>
 
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
       <div className="min-w-0 space-y-6">

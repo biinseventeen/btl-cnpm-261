@@ -16,5 +16,6 @@ export function startDemoClock() {
     store.sweepParkingExpiry()
     store.sweepVehicleReservations()
     store.expireChargingRequests()
+    store.generateDailyOperationsReport()
   }, TICK_MS)
 }

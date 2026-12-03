@@ -22,6 +22,7 @@ export const CHARGING_RULES = {
   holdMinutes: 10, // a point held for a student waits until scheduledStart + 10 minutes
   lookaheadMinutes: 15, // the auto scheduler only books requests whose desired start is this close
   fullBattery: 100,
+  autoStopBattery: 95, // the demo disconnects automatically within the design's 95–100% range
   minutesPerPercentAt7kW: 0.8, // demo charging speed used for the expected start/finish times
   minSessionMinutes: 5, // shortest charging session the estimate assumes
 }
@@ -81,15 +82,17 @@ export interface ChargingSlice {
 
 // ───────────────────────── Queue rule (ChargingScheduler) ─────────────────────────
 
-// A manual battery value is not trusted to claim the low-battery priority
-export const effectiveBattery = (request: ChargingRequest) =>
-  request.batteryVerified === false ? Math.max(request.battery, CHARGING_RULES.lowBattery + 1) : request.battery
+// Only verified telemetry can qualify for the low-battery priority.
+export const isHighPriority = (request: ChargingRequest) =>
+  request.batteryVerified !== false && request.battery <= CHARGING_RULES.lowBattery
 
-export const isHighPriority = (request: ChargingRequest) => effectiveBattery(request) <= CHARGING_RULES.lowBattery
-
-// Demo scheduler rule: lower verified battery first, then the longer wait, then the request code
+// Demo scheduler rule: verified low-battery requests first (lowest battery, then longest wait).
+// All other requests, including unverified manual entries, are treated as normal priority by wait time.
 export const compareQueueRule = (a: ChargingRequest, b: ChargingRequest) =>
-  effectiveBattery(a) - effectiveBattery(b) || a.createdAt.localeCompare(b.createdAt) || a.requestId.localeCompare(b.requestId)
+  Number(isHighPriority(b)) - Number(isHighPriority(a))
+  || (isHighPriority(a) && isHighPriority(b) ? a.battery - b.battery : 0)
+  || a.createdAt.localeCompare(b.createdAt)
+  || a.requestId.localeCompare(b.requestId)
 
 // Effective queue: requests placed manually keep their order, new ones slot in by the rule
 export const orderChargingQueue = (requests: ChargingRequest[], manualOrder: string[]) => {
@@ -112,7 +115,7 @@ export const hubChargingQueue = (requests: ChargingRequest[], manualOrder: strin
 
 // Minutes to bring a battery to full on a point of the given power
 export const chargingMinutes = (battery: number, powerKw: number) =>
-  Math.max(CHARGING_RULES.minSessionMinutes, Math.ceil((CHARGING_RULES.fullBattery - battery) * CHARGING_RULES.minutesPerPercentAt7kW * (7.4 / Math.max(powerKw, 1))))
+  Math.max(CHARGING_RULES.minSessionMinutes, Math.ceil((CHARGING_RULES.autoStopBattery - battery) * CHARGING_RULES.minutesPerPercentAt7kW * (7.4 / Math.max(powerKw, 1))))
 
 // Until when a point stays held for a scheduled student request (no hold for SYSTEM vehicles already at the Hub)
 export const chargingHoldUntil = (request: ChargingRequest) =>
@@ -335,26 +338,38 @@ export const createChargingSlice: StateCreator<MobilityState, [], [], ChargingSl
 
         const elapsedMinutes = Math.max(0, now - new Date(request.chargingStartedAt).getTime()) / MINUTE
         const ratePerMinute = point.powerKw / 7.4 / CHARGING_RULES.minutesPerPercentAt7kW
-        const battery = Math.min(CHARGING_RULES.fullBattery,
+        const battery = Math.min(CHARGING_RULES.autoStopBattery,
           Math.round((request.chargingStartBattery + elapsedMinutes * ratePerMinute) * 10) / 10)
-        return battery > request.battery ? [{ requestId: request.requestId, vehicleId: request.vehicleId, source: request.source, battery }] : []
+        return battery > request.battery || battery >= CHARGING_RULES.autoStopBattery
+          ? [{ requestId: request.requestId, vehicleId: request.vehicleId, source: request.source, battery,
+          chargingPointId: point.chargingPointId, completed: battery >= CHARGING_RULES.autoStopBattery }] : []
       })
       if (updates.length === 0) return 0
 
       const batteryByRequest = new Map(updates.map((item) => [item.requestId, item.battery]))
       const batteryByVehicle = new Map(updates.map((item) => [item.vehicleId, item.battery]))
+      const completedRequestIds = new Set(updates.filter((item) => item.completed).map((item) => item.requestId))
+      const completedPointIds = new Set(updates.filter((item) => item.completed).map((item) => item.chargingPointId))
+      const completedVehicleIds = new Set(updates.filter((item) => item.completed).map((item) => item.vehicleId))
       set((current) => ({
         chargingRequests: current.chargingRequests.map((request) => {
           const battery = batteryByRequest.get(request.requestId)
-          return battery === undefined ? request : { ...request, battery, batteryVerified: true }
+          if (battery === undefined) return request
+          return { ...request, battery, batteryVerified: true, ...(completedRequestIds.has(request.requestId) ? { status: 'FULFILLED' as const } : {}) }
         }),
+        chargingPoints: current.chargingPoints.map((point) => completedPointIds.has(point.chargingPointId)
+          ? { ...point, status: 'AVAILABLE', vehicleId: undefined } : point),
         vehicles: current.vehicles.map((vehicle) => {
           const battery = batteryByVehicle.get(vehicle.vehicleId)
-          return battery === undefined ? vehicle : { ...vehicle, battery, lastHeartbeat: at }
+          if (battery === undefined) return vehicle
+          return { ...vehicle, battery, lastHeartbeat: at,
+            ...(completedVehicleIds.has(vehicle.vehicleId) && vehicle.status === 'PENDING_CHARGING' && !vehicle.faultCode
+              ? { status: 'AVAILABLE' as const } : {}) }
         }),
         privateEVs: current.privateEVs.map((ev) => {
           const battery = batteryByVehicle.get(ev.evId)
-          return battery === undefined ? ev : { ...ev, battery, lastTelemetryAt: at }
+          if (battery === undefined) return ev
+          return { ...ev, battery, lastTelemetryAt: at }
         }),
       }))
       return updates.length

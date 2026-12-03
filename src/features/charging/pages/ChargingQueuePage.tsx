@@ -84,7 +84,7 @@ export default function ChargingQueuePage() {
 
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <KpiCard label="Yêu cầu đang chờ" value={queue.length} hint="Trên toàn mạng lưới" hintTone="neutral" />
-      <KpiCard label="Pin ≤20%" value={queue.filter(isHighPriority).length} hint="Được ưu tiên cao theo quy tắc" hintTone="neutral" />
+      <KpiCard label="Pin xác minh ≤20%" value={queue.filter(isHighPriority).length} hint="Pin nhập tay chưa xác minh được xếp ưu tiên thường" hintTone="neutral" />
       <KpiCard label="Cổng đã gán" value={points.filter((point) => point.status === 'ASSIGNED').length} hint="Chờ xe kết nối thực tế" hintTone="neutral" />
       <KpiCard label="Điều chỉnh hôm nay" value={adjustments.filter((item) => new Date(item.at).toDateString() === today).length} hint="Đều có lý do trong audit trail" hintTone="neutral" />
     </div>

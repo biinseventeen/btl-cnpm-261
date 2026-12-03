@@ -27,8 +27,9 @@ describe('hàng đợi sạc', () => {
       { ...base, requestId: 'A', vehicleId: 'A', battery: 10, batteryVerified: false },
       { ...base, requestId: 'B', vehicleId: 'B', battery: 15, batteryVerified: true },
       { ...base, requestId: 'C', vehicleId: 'C', battery: 15, batteryVerified: true, createdAt: new Date(Date.now() - 60000).toISOString() },
+      { ...base, requestId: 'D', vehicleId: 'D', battery: 60, batteryVerified: true, createdAt: new Date(Date.now() - 120000).toISOString() },
     ]
-    expect(orderChargingQueue(requests, []).map((item) => item.requestId)).toEqual(['C', 'B', 'A'])
+    expect(orderChargingQueue(requests, []).map((item) => item.requestId)).toEqual(['C', 'B', 'D', 'A'])
   })
 
   it('điều chỉnh thủ công bắt buộc có lý do và được ghi audit', () => {
@@ -146,6 +147,17 @@ describe('tiến độ phiên sạc', () => {
     expect(request(id)).toMatchObject({ status: 'CHARGING', battery: 37.5, batteryVerified: true })
     expect(S().privateEVs.find((ev) => ev.evId === 'PE-021')?.battery).toBe(37.5)
   })
+
+  it('automatically stops a session at 95%, releases the point, and returns a healthy fleet vehicle to service', () => {
+    expect(S().scheduleChargingRequest('CR-001', 'CP-H2-01').ok).toBe(true)
+    expect(S().startCharging('CR-001').ok).toBe(true)
+
+    advanceLive(60)
+
+    expect(request('CR-001')).toMatchObject({ status: 'FULFILLED', battery: 95, batteryVerified: true })
+    expect(vehicle('SM-019')).toMatchObject({ status: 'AVAILABLE', battery: 95 })
+    expect(point('CP-H2-01')).toMatchObject({ status: 'AVAILABLE', vehicleId: undefined })
+  })
 })
 
 describe('lập lịch theo thiết kế (UC-RES-03)', () => {
@@ -182,12 +194,12 @@ describe('lập lịch theo thiết kế (UC-RES-03)', () => {
   })
 
   it('ước tính giờ bắt đầu: Hub còn cổng trống bắt đầu ngay, H3 phải chờ cổng đang sạc', () => {
-    // SM-048 (55%) vừa cắm vào CP-H3-02 7,4 kW: cần (100 - 55) × 0,8 = 36 phút
+    // SM-048 (55%) reaches the 95% auto-stop target in 32 minutes at 7.4 kW.
     useMobilityStore.setState((state) => ({ chargingRequests: state.chargingRequests.map((item) => item.requestId === 'CR-007' ? { ...item, scheduledStart: inMinutes(0) } : item) }))
     const id = submitPrivate(30)
     const starts = estimateChargingStarts(S().chargingRequests, S().chargingQueueOrder, S().chargingPoints)
     expect(starts.get('CR-001')).toBe(inMinutes(0))
-    expect(starts.get('CR-005')).toBe(inMinutes(36))
+    expect(starts.get('CR-005')).toBe(inMinutes(32))
     expect(starts.get(id)).toBe(inMinutes(30)) // không sớm hơn giờ sinh viên mong muốn
   })
 })

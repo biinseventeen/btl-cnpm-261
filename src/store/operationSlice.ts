@@ -27,6 +27,19 @@ export interface RecommendationDecision {
   note?: string
 }
 
+export interface DailyOperationsReport {
+  reportDate: string
+  generatedAt: string
+  totalHubs: number
+  availableVehicles: number
+  inUseVehicles: number
+  chargingSessions: number
+  waitingChargingRequests: number
+  openIncidents: number
+  occupiedParkingSlots: number
+  totalParkingSlots: number
+}
+
 export const SIMULATION_LIMITS = {
   maxSeconds: 30,
   minDemandPct: 0,
@@ -39,6 +52,8 @@ export const SIMULATION_LIMITS = {
 export interface OperationSlice {
   incidents: OperationalIncident[]
   simulationRun?: SimulationRun
+  dailyOperationsReports: DailyOperationsReport[]
+  generateDailyOperationsReport: (now?: number) => DailyOperationsReport | undefined
   raiseIncident: (incident: NewIncident) => string
   notifyTechnician: (incidentId: string) => IncidentActionResult
   acknowledgeIncident: (incidentId: string) => IncidentActionResult
@@ -227,6 +242,31 @@ export const createOperationSlice: StateCreator<MobilityState, [], [], Operation
   return {
     incidents: [],
     simulationRun: undefined,
+    dailyOperationsReports: [],
+
+    generateDailyOperationsReport: (now = Date.now()) => {
+      const date = new Date(now)
+      if (date.getHours() * 60 + date.getMinutes() < 23 * 60 + 59) return undefined
+      const reportDate = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+      const existing = get().dailyOperationsReports.find((report) => report.reportDate === reportDate)
+      if (existing) return existing
+
+      const state = get()
+      const report: DailyOperationsReport = {
+        reportDate,
+        generatedAt: date.toISOString(),
+        totalHubs: state.hubs.length,
+        availableVehicles: state.vehicles.filter((vehicle) => vehicle.status === 'AVAILABLE').length,
+        inUseVehicles: state.vehicles.filter((vehicle) => vehicle.status === 'IN_USE').length,
+        chargingSessions: state.chargingRequests.filter((request) => request.status === 'CHARGING').length,
+        waitingChargingRequests: state.chargingRequests.filter((request) => request.status === 'WAITING').length,
+        openIncidents: state.incidents.filter((incident) => incident.status !== 'RESOLVED').length,
+        occupiedParkingSlots: state.hubs.reduce((total, hub) => total + hub.occupiedSlots, 0),
+        totalParkingSlots: state.hubs.reduce((total, hub) => total + hub.totalSlots, 0),
+      }
+      set((current) => ({ dailyOperationsReports: [...current.dailyOperationsReports, report].slice(-14) }))
+      return report
+    },
 
     raiseIncident: (incident) => {
       const incidents = get().incidents
