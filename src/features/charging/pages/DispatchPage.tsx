@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { Check, X } from 'lucide-react'
 import { useMobilityStore } from '../../../store/useMobilityStore'
-import { DISPATCH_RULES, dispatchEta, isDispatchEligible, type CreateDispatchResult } from '../../../store/chargingSlice'
+import { DISPATCH_RULES, dispatchEta, isDispatchEligible, isDispatchOverdue, type CreateDispatchResult } from '../../../store/chargingSlice'
 import { hubFreeSlots, hubUtilization, nextCode } from '../../../store/storeUtils'
 import { Button, Card, CardTitle, DetailRow, KpiCard, Notice, PageHeader, Pill, SmallLabel, inputClass, tableHeadClass } from '../../../components/shared/ui'
 import { formatTime } from '../../../lib/format'
@@ -14,7 +14,9 @@ const createError = (result: Exclude<CreateDispatchResult, { ok: true }>) => {
     case 'SAME_HUB': return 'Hub nguồn và Hub đích phải khác nhau.'
     case 'HUB_NOT_FOUND': return 'Không tìm thấy Hub.'
     case 'NO_VEHICLES': return 'Chọn ít nhất một xe để điều phối.'
-    case 'DESTINATION_FULL': return 'Hub đích không đủ chỗ đỗ cho số xe đã chọn.'
+    case 'DESTINATION_FULL': return result.maxFeasible > 0
+      ? `Hub đích vừa thay đổi sức chứa, chỉ còn nhận tối đa ${result.maxFeasible} xe. Bỏ bớt xe rồi xác nhận lại.`
+      : 'Hub đích không còn chỗ trống. Chọn Hub đích khác.'
     case 'BELOW_MIN_STOCK': return `Hub nguồn phải giữ lại tối thiểu ${DISPATCH_RULES.minSourceStock} xe sẵn sàng.`
     case 'VEHICLE_NOT_ELIGIBLE': return `Xe ${result.vehicleIds.join(', ')} không còn đủ điều kiện (đã được thuê, pin thấp hoặc mất kết nối). Danh sách đã được làm mới.`
   }
@@ -103,7 +105,7 @@ export default function DispatchPage() {
           <CardTitle title="Lệnh điều phối đang chạy" subtitle="Xác nhận bàn giao khi xe đã tới Hub đích" />
           {running.length === 0 ? <p className="text-sm text-[#5f716c]">Chưa có lệnh nào đang chạy.</p> :
             <ul>{running.map((order) => <li key={order.orderId} className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e4ece9] py-4 last:border-0">
-              <div><p className="font-semibold text-[#17332f]">{order.orderId} {order.origin === 'SIMULATION' && <Pill tone="purple">Từ mô phỏng</Pill>}</p>
+              <div><p className="font-semibold text-[#17332f]">{order.orderId} {order.origin === 'SIMULATION' && <Pill tone="purple">Từ mô phỏng</Pill>} {isDispatchOverdue(order, now) && <Pill tone="danger">Quá hạn ETA</Pill>}</p>
                 <p className="mt-1 text-sm text-[#5f716c]">{hubName(hubs, order.sourceHubId)} → {hubName(hubs, order.destinationHubId)} · {order.vehicleIds.length} xe · dự kiến tới {formatTime(dispatchEta(order))}</p>
                 <p className="mt-1 text-xs text-[#5f716c]">{order.vehicleIds.join(', ')}</p></div>
               <div className="flex gap-2">

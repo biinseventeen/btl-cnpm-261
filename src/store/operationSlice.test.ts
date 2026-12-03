@@ -20,6 +20,24 @@ beforeEach(() => {
 })
 afterEach(() => vi.useRealTimers())
 
+describe('báo cáo vận hành cuối ngày', () => {
+  it('tự tạo snapshot lúc 23:59 và không tạo trùng trong cùng ngày', () => {
+    vi.setSystemTime(new Date(2026, 10, 26, 23, 58, 0))
+    expect(S().generateDailyOperationsReport()).toBeUndefined()
+
+    vi.setSystemTime(new Date(2026, 10, 26, 23, 59, 0))
+    const report = S().generateDailyOperationsReport()
+
+    expect(report).toMatchObject({ reportDate: '2026-11-26', totalHubs: 5, openIncidents: 3 })
+    expect(report?.occupiedParkingSlots).toBe(S().hubs.reduce((total, hub) => total + hub.occupiedSlots, 0))
+    expect(S().generateDailyOperationsReport()).toEqual(report)
+    expect(S().dailyOperationsReports).toHaveLength(1)
+
+    S().resetDemo()
+    expect(S().dailyOperationsReports).toEqual([])
+  })
+})
+
 describe('sự cố vận hành', () => {
   it('đánh mã INC tăng dần và ghi lịch sử', () => {
     const id = S().raiseIncident({ assetId: 'SM-002', hubId: 'H2', title: 'Phanh kêu', severity: 'LOW' })

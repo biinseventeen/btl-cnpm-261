@@ -7,10 +7,10 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Check, CircleAlert, Info, LockKeyhole, LockKeyholeOpen, QrCode, TriangleAlert } from 'lucide-react'
 import { useMobilityStore } from '../../../store/useMobilityStore'
-import { estimatedRangeKm, isReservable, JOURNEY_RULES } from '../../../store/vehicleJourneySlice'
+import { estimatedRangeKm, findReturnHubs, isReservable, JOURNEY_RULES } from '../../../store/vehicleJourneySlice'
 import { hubFreeSlots } from '../../../store/storeUtils'
 import type { Hub, Vehicle, VehicleReservation } from '../../../types'
-import { Button, Card, CardTitle, DemoButton, DemoPanel, DetailRow, Notice, PageHeader, StatusTag, inputClass } from '../../../components/shared/ui'
+import { Button, Card, CardTitle, Checkbox, DemoButton, DemoPanel, DetailRow, Notice, PageHeader, StatusTag, inputClass } from '../../../components/shared/ui'
 import { formatCountdown, formatDateTime, formatShortDate, formatTime, hubLabel } from '../../../lib/format'
 import { vehicleStatusView, vehicleTypeLabel } from '../../../lib/labels'
 import { DEMO_STUDENT_ID } from '../../../lib/demoUser'
@@ -23,6 +23,7 @@ const ISSUE_TYPES = ['Xe không khởi động được', 'Phanh hoặc lốp c�
 function ReservedView({ reservation, vehicle, hub, now }: { reservation: VehicleReservation; vehicle: Vehicle; hub?: Hub; now: number }) {
   const navigate = useNavigate()
   const cancel = useMobilityStore((s) => s.cancelVehicleReservation)
+  const expireNow = useMobilityStore((s) => s.expireVehicleReservationNow)
   const remaining = new Date(reservation.expiresAt).getTime() - now
   const urgent = remaining < 3 * 60 * 1000
   return <div className="space-y-6">
@@ -54,6 +55,9 @@ function ReservedView({ reservation, vehicle, hub, now }: { reservation: Vehicle
           <CardTitle title="Nếu đến muộn" />
           <p className="text-sm leading-6 text-[#5f716c]">Mỗi phiếu chỉ giữ xe {JOURNEY_RULES.holdMinutes} phút để xe không bị chiếm khi không dùng. Hết hạn, hệ thống hủy phiếu và gửi thông báo cho bạn; bạn có thể đặt lại nếu xe vẫn sẵn sàng.</p>
         </Card>
+        <DemoPanel title="Bảng mô phỏng thời gian giữ xe">
+          <DemoButton onClick={() => expireNow(DEMO_STUDENT_ID, reservation.reservationId)}>Mô phỏng hết hạn {JOURNEY_RULES.holdMinutes} phút</DemoButton>
+        </DemoPanel>
       </aside>
     </div>
   </div>
@@ -113,11 +117,12 @@ function ExpiredView({ reservation, vehicle, hub, now }: { reservation: VehicleR
 
 function ActiveTripView({ reservation, vehicle, now }: { reservation: VehicleReservation; vehicle: Vehicle; now: number }) {
   const hubs = useMobilityStore((s) => s.hubs)
-  const returnVehicle = useMobilityStore((s) => s.returnSharedVehicle)
+  const returnVehicle = useMobilityStore((s) => s.returnSharedVehicleWithLock)
   const toggleLock = useMobilityStore((s) => s.toggleTripLock)
   const reportIssue = useMobilityStore((s) => s.reportTripIssue)
   const setTelemetry = useMobilityStore((s) => s.setVehicleTelemetry)
   const [destinationId, setDestinationId] = useState(reservation.hubId)
+  const [lockClosed, setLockClosed] = useState(false)
   const [issueOpen, setIssueOpen] = useState(false)
   const [issue, setIssue] = useState(ISSUE_TYPES[0])
   const [message, setMessage] = useState<{ tone: 'success' | 'danger'; title: string; body?: string }>()
@@ -126,12 +131,12 @@ function ActiveTripView({ reservation, vehicle, now }: { reservation: VehicleRes
   const destination = hubs.find((hub) => hub.hubId === destinationId)
   const destinationFull = !destination || hubFreeSlots(destination) <= 0
   const byDistance = [...hubs].sort((a, b) => (hubGeo[a.hubId]?.distance ?? 9e9) - (hubGeo[b.hubId]?.distance ?? 9e9))
-  const nearestFree = byDistance.find((hub) => hub.hubId !== destinationId && hubFreeSlots(hub) > 0)
+  const nearestFree = findReturnHubs(hubs, destinationId, (hubId) => hubGeo[hubId]?.distance)[0]
   const elapsed = now - new Date(reservation.pickedUpAt ?? now).getTime()
   const drop = Math.max(0, (reservation.startBattery ?? vehicle.battery) - vehicle.battery)
 
   const finish = () => {
-    const result = returnVehicle(DEMO_STUDENT_ID, reservation.reservationId, destinationId)
+    const result = returnVehicle(DEMO_STUDENT_ID, reservation.reservationId, destinationId, lockClosed)
     if (!result.ok) setMessage({ tone: 'danger', title: 'Chưa thể trả xe', body: returnErrorText[result.reason] })
   }
   const sendIssue = () => {
@@ -213,6 +218,10 @@ function ActiveTripView({ reservation, vehicle, now }: { reservation: VehicleRes
             <DetailRow label="Hub xuất phát" value={origin?.name ?? '—'} />
             <DetailRow label="Thời gian di chuyển" value={formatElapsed(elapsed)} />
             <DetailRow label="Pin tiêu hao ước tính" value={`${drop}%`} />
+          </div>
+          <div className="mt-4 rounded-xl bg-[#f4f7f6] p-4">
+            <Checkbox id="lock-closed" checked={lockClosed} onChange={(checked) => { setLockClosed(checked); setMessage(undefined) }}
+              label="Khóa chốt đã đóng" hint="Mô phỏng tín hiệu khóa chốt gửi từ xe khi đỗ vào vị trí." />
           </div>
           <Button className="mt-4" icon={<Check size={16} />} disabled={destinationFull} onClick={finish}>Trả xe & Kết thúc</Button>
           <p className="mt-3 text-xs leading-5 text-[#5f716c]">{destinationFull ? 'Nút Trả xe bị khóa cho đến khi bạn chọn Hub còn chỗ đỗ.' : `Sau khi trả xe, xe chuyển sang Sẵn sàng nếu pin trên ${JOURNEY_RULES.minBattery}%, ngược lại chuyển sang Chờ sạc.`}</p>

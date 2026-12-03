@@ -2,11 +2,11 @@
 import { Link } from 'react-router'
 import { useMobilityStore } from '../../../store/useMobilityStore'
 import { HUB_ALERT_UTILIZATION, hubUtilization } from '../../../store/storeUtils'
-import { isDispatchEligible } from '../../../store/chargingSlice'
+import { hubCapacityAlerts, isDispatchEligible } from '../../../store/chargingSlice'
 import { SEVERITY_RANK } from '../../../store/operationSlice'
 import type { Hub } from '../../../types'
 import { BarRow, Card, CardTitle, KpiCard, PageHeader, Pill, tableHeadClass, type PillTone } from '../../../components/shared/ui'
-import { formatTime } from '../../../lib/format'
+import { formatDateTime, formatTime } from '../../../lib/format'
 import { hubName, severityView } from '../../../lib/labels'
 import { useNow } from '../../../lib/useNow'
 import { recentActivity } from '../activity'
@@ -18,17 +18,26 @@ export default function OverviewPage() {
   const now = useNow()
   const state = useMobilityStore()
   const { hubs, vehicles, chargingPoints, incidents } = state
+  const dailyReport = state.dailyOperationsReports.at(-1)
 
   const ready = vehicles.filter((vehicle) => isDispatchEligible(vehicle, now))
   const count = (status: string) => vehicles.filter((vehicle) => vehicle.status === status).length
   const pointCount = (status: string) => chargingPoints.filter((point) => point.status === status).length
-  const attention = hubs.filter((hub) => hubUtilization(hub) >= HUB_ALERT_UTILIZATION)
+  // One source for the 85% rule (CapacityMonitor, UC-RES-01): crowded parking and saturated charging points
+  const capacityAlerts = hubCapacityAlerts(hubs, chargingPoints)
+  const attention = hubs.filter((hub) => capacityAlerts.some((alert) => alert.hubId === hub.hubId))
   const charging = vehicles.filter((vehicle) => chargingPoints.some((point) => point.status === 'CHARGING' && point.vehicleId === vehicle.vehicleId)).length
   const inUse = count('IN_USE')
   const other = vehicles.length - ready.length - inUse - charging
   const openIncidents = incidents.filter((incident) => incident.status !== 'RESOLVED')
   const alerts = [
-    ...attention.map((hub) => ({ key: hub.hubId, tone: (hubUtilization(hub) >= 95 ? 'danger' : 'warn') as PillTone, level: hubUtilization(hub) >= 95 ? 'Nghiêm trọng' : 'Cao', title: hub.name, text: `Mức sử dụng ${hubUtilization(hub)}%. ${hubUtilization(hub) >= 95 ? 'Kiểm tra Hub thay thế gần nhất.' : 'Cân nhắc điều phối thêm xe.'}` })),
+    ...capacityAlerts.map((alert) => {
+      const critical = alert.severity === 'CRITICAL'
+      const text = alert.kind === 'PARKING'
+        ? `Mức sử dụng chỗ đỗ ${alert.utilization}%. ${critical ? 'Kiểm tra Hub thay thế gần nhất.' : 'Cân nhắc điều phối thêm xe.'}`
+        : `${alert.utilization}% cổng sạc đang bận hoặc lỗi. Điều chỉnh lịch sạc hoặc chuyển yêu cầu sang Hub khác.`
+      return { key: `${alert.hubId}-${alert.kind}`, tone: (critical ? 'danger' : 'warn') as PillTone, level: critical ? 'Nghiêm trọng' : 'Cao', title: `${hubName(hubs, alert.hubId)}${alert.kind === 'CHARGING' ? ' · cổng sạc' : ''}`, text }
+    }),
     ...openIncidents.filter((incident) => SEVERITY_RANK[incident.severity] <= 1).sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
       .map((incident) => ({ key: incident.incidentId, tone: severityView[incident.severity].tone, level: severityView[incident.severity].label, title: `${incident.assetId} · ${incident.title}`, text: `${hubName(hubs, incident.hubId)} · phát hiện lúc ${formatTime(incident.createdAt)}.` })),
   ].slice(0, 4)
@@ -47,9 +56,22 @@ export default function OverviewPage() {
 
     {attention.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#fff4df] px-5 py-4">
       <div><p className="text-sm font-semibold text-[#946013]">Cần chú ý: nguy cơ quá tải tại {attention.length} Hub</p>
-        <p className="mt-1 text-sm text-[#17332f]">{attention.map((hub) => `${hub.name} đạt ${hubUtilization(hub)}% công suất`).join(' · ')}. Kiểm tra và cân nhắc điều phối.</p></div>
-      <Link to="/operator/dispatch" className="rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-[#946013] hover:underline">{attention.length} cảnh báo · Điều phối</Link>
+        <p className="mt-1 text-sm text-[#17332f]">{capacityAlerts.map((alert) => `${hubName(hubs, alert.hubId)} đạt ${alert.utilization}% ${alert.kind === 'PARKING' ? 'công suất đỗ' : 'cổng sạc'}`).join(' · ')}. Kiểm tra và cân nhắc điều phối.</p></div>
+      <Link to="/operator/dispatch" className="rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-[#946013] hover:underline">{capacityAlerts.length} cảnh báo · Điều phối</Link>
     </div>}
+
+    <Card>
+      <CardTitle title="Báo cáo vận hành cuối ngày" subtitle={dailyReport
+        ? `Snapshot ${dailyReport.reportDate} · tạo lúc ${formatDateTime(dailyReport.generatedAt)}`
+        : 'Tự động tạo lúc 23:59 theo giờ địa phương khi ứng dụng đang chạy.'} />
+      {dailyReport ? <div className="grid gap-3 text-sm sm:grid-cols-2 xl:grid-cols-4">
+        <p><span className="text-[#5f716c]">Hub:</span> <strong>{dailyReport.totalHubs}</strong></p>
+        <p><span className="text-[#5f716c]">Xe sẵn sàng / đang dùng:</span> <strong>{dailyReport.availableVehicles} / {dailyReport.inUseVehicles}</strong></p>
+        <p><span className="text-[#5f716c]">Phiên sạc / yêu cầu chờ:</span> <strong>{dailyReport.chargingSessions} / {dailyReport.waitingChargingRequests}</strong></p>
+        <p><span className="text-[#5f716c]">Sự cố chưa đóng:</span> <strong>{dailyReport.openIncidents}</strong></p>
+        <p className="sm:col-span-2"><span className="text-[#5f716c]">Sức chứa đỗ đã dùng:</span> <strong>{dailyReport.occupiedParkingSlots} / {dailyReport.totalParkingSlots}</strong></p>
+      </div> : <p className="text-sm text-[#5f716c]">Báo cáo là snapshot dữ liệu mock trong phiên demo và được làm mới lại khi nạp lại dữ liệu demo.</p>}
+    </Card>
 
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
       <div className="min-w-0 space-y-6">

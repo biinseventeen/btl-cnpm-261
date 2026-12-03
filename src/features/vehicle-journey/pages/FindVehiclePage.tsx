@@ -114,7 +114,7 @@ export default function FindVehiclePage() {
               </button></li>
             })}</ul>}
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-[#5f716c]">
-            <span>Hiển thị {listed.length}/{atHub.length} xe · sắp xếp theo mức pin · xe có pin ≤ {JOURNEY_RULES.minBattery}% không thể đặt trước</span>
+            <span>Hiển thị {listed.length}/{atHub.length} xe tại Hub{atHub.length > (counts[hubId] ?? 0) ? ` (${counts[hubId] ?? 0} sẵn sàng)` : ''} · sắp xếp theo mức pin · xe có pin ≤ {JOURNEY_RULES.minBattery}% không thể đặt trước</span>
             {atHub.length > 6 && <button type="button" onClick={() => setShowAll(!showAll)} className="font-semibold text-[#087f6a] hover:underline">{showAll ? 'Thu gọn' : 'Xem tất cả'}</button>}
           </div>
         </Card>

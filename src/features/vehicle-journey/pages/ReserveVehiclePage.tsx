@@ -4,11 +4,11 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { Check, CircleAlert, Info, QrCode } from 'lucide-react'
 import { useMobilityStore } from '../../../store/useMobilityStore'
 import { nextCode } from '../../../store/storeUtils'
-import { estimatedRangeKm, isReservable, JOURNEY_RULES, type ReserveVehicleResult } from '../../../store/vehicleJourneySlice'
+import { estimatedRangeKm, findAlternativeVehicles, isReservable, JOURNEY_RULES, type ReserveVehicleResult } from '../../../store/vehicleJourneySlice'
 import { Button, Card, CardTitle, DemoButton, DemoPanel, DetailRow, Notice, PageHeader, StatusTag } from '../../../components/shared/ui'
 import { formatShortDate, formatTime } from '../../../lib/format'
 import { vehicleTypeLabel } from '../../../lib/labels'
-import { DEMO_STUDENT_ID } from '../../../lib/demoUser'
+import { DEMO_OTHER_STUDENT_ID, DEMO_STUDENT_ID } from '../../../lib/demoUser'
 import { useNow } from '../../../lib/useNow'
 import { HoldTimeCard, SelectedVehicleCard, TicketCode } from '../components/JourneyCards'
 import { reserveErrorText } from '../journey'
@@ -33,8 +33,7 @@ export default function ReserveVehiclePage() {
   const hub = hubs.find((item) => item.hubId === vehicle.hubId)
   const holdEnd = now + JOURNEY_RULES.holdMinutes * 60 * 1000
   const previewCode = nextCode('VJ', reservations.map((item) => item.reservationId), now)
-  const alternatives = vehicles.filter((item) => item.hubId === vehicle.hubId && item.vehicleId !== vehicle.vehicleId && isReservable(item) && !item.faultCode)
-    .sort((a, b) => b.battery - a.battery).slice(0, 3)
+  const alternatives = findAlternativeVehicles(vehicles, vehicle.vehicleId, now).slice(0, 3)
 
   const confirm = (id: string) => {
     const result = reserve(DEMO_STUDENT_ID, id)
@@ -109,7 +108,7 @@ export default function ReserveVehiclePage() {
           <div><p className="text-sm font-semibold">Lưu ý khi đặt trước</p><p className="mt-1 text-sm leading-6">Mỗi sinh viên chỉ giữ 1 xe tại một thời điểm. Bạn cần hoàn thành hoặc hủy đơn hiện tại trước khi đặt xe khác.</p></div>
         </div>
         <DemoPanel>
-          <DemoButton disabled={vehicle.status !== 'AVAILABLE'} onClick={() => reserve('S-07', vehicle.vehicleId)}>Sinh viên khác vừa giữ xe {vehicle.vehicleId}</DemoButton>
+          <DemoButton disabled={vehicle.status !== 'AVAILABLE'} onClick={() => reserve(DEMO_OTHER_STUDENT_ID, vehicle.vehicleId)}>Sinh viên khác vừa giữ xe {vehicle.vehicleId}</DemoButton>
         </DemoPanel>
       </div>
 

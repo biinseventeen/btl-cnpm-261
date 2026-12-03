@@ -1,9 +1,9 @@
 // VJ-04 Nhận xe bằng QR (Figma Mobile_VJ04_1 113:11 and Mobile_VJ04_2 113:70, laid out for desktop)
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { Check, CircleCheck, QrCode, ScanLine } from 'lucide-react'
+import { Check, CircleCheck, QrCode, ScanLine, TriangleAlert } from 'lucide-react'
 import { useMobilityStore } from '../../../store/useMobilityStore'
-import { Button, Card, DetailRow, Notice, PageHeader, SmallLabel, StatusTag, inputClass } from '../../../components/shared/ui'
+import { Button, Card, DemoButton, DemoPanel, DetailRow, Notice, PageHeader, SmallLabel, StatusTag, inputClass } from '../../../components/shared/ui'
 import { formatTime, hubLabel } from '../../../lib/format'
 import { vehicleTypeLabel } from '../../../lib/labels'
 import { DEMO_STUDENT_ID } from '../../../lib/demoUser'
@@ -16,10 +16,13 @@ export default function PickupPage() {
   const hubs = useMobilityStore((s) => s.hubs)
   const vehicles = useMobilityStore((s) => s.vehicles)
   const reservations = useMobilityStore((s) => s.vehicleReservations)
-  const pickUp = useMobilityStore((s) => s.pickUpVehicle)
+  const pickUp = useMobilityStore((s) => s.pickUpVehicleWithUnlock)
+  const reportFault = useMobilityStore((s) => s.reportPickupFault)
   const [scanned, setScanned] = useState('')
   const [error, setError] = useState<string>()
   const [doneId, setDoneId] = useState<string>()
+  // TC-VJ-07: outcome of "Báo lỗi xe", kept here because the old reservation leaves this screen
+  const [fault, setFault] = useState<{ vehicleId: string; incidentId: string; replacementVehicleId?: string }>()
 
   const mine = reservations.filter((item) => item.studentId === DEMO_STUDENT_ID)
   const reservation = doneId ? mine.find((item) => item.reservationId === doneId) : mine.filter((item) => item.status === 'RESERVED').at(-1)
@@ -29,6 +32,7 @@ export default function PickupPage() {
   if (!reservation || !vehicle) {
     return <div className="space-y-6">
       <PageHeader now={now} eyebrow="Hành trình của tôi / Nhận xe" title="Không có xe chờ nhận" subtitle="Bạn cần đặt trước một xe trước khi quét mã QR." />
+      {fault && <Notice tone="warn" title={`Đã báo lỗi xe ${fault.vehicleId} (${fault.incidentId})`}>Hub này hiện không còn xe tương đương để giữ thay. <Link to="/student/vehicles" className="font-semibold underline">Tìm xe tại Hub khác</Link></Notice>}
       <Card><Link to="/student/trips" className="text-sm font-semibold text-[#087f6a] hover:underline">Mở hành trình của tôi</Link></Card>
     </div>
   }
@@ -57,16 +61,24 @@ export default function PickupPage() {
     </div>
   }
 
-  const confirm = () => {
-    const result = pickUp(DEMO_STUDENT_ID, reservation.reservationId, scanned)
-    if (result.ok) { setDoneId(reservation.reservationId); setError(undefined) }
+  const confirm = (unlockSucceeded = true) => {
+    const result = pickUp(DEMO_STUDENT_ID, reservation.reservationId, scanned, unlockSucceeded)
+    if (result.ok) { setDoneId(reservation.reservationId); setError(undefined); setFault(undefined) }
     else setError(result.reason === 'QR_MISMATCH'
       ? `Mã QR (${scanned.trim().toUpperCase()}) không khớp với xe bạn đã đặt (${vehicle.vehicleId}). Nếu xe khác mã, hãy báo Operator.`
       : pickUpErrorText[result.reason])
   }
 
+  const report = () => {
+    const result = reportFault(DEMO_STUDENT_ID, reservation.reservationId)
+    if (!result.ok) { setError(pickUpErrorText[result.reason]); return }
+    setFault({ vehicleId: vehicle.vehicleId, incidentId: result.incidentId, replacementVehicleId: result.replacementVehicleId })
+    setScanned(''); setError(undefined)
+  }
+
   return <div className="space-y-6">
     <PageHeader now={now} eyebrow="Hành trình của tôi / Nhận xe" title="Quét mã QR trên xe" subtitle="Đưa mã QR trên thân xe vào vùng quét để xác thực đặt trước." />
+    {fault?.replacementVehicleId && <Notice tone="success" title={`Đã giữ xe thay thế ${fault.replacementVehicleId}`}>Xe {fault.vehicleId} đã được chuyển sang bảo trì và báo cho Operator ({fault.incidentId}). Hãy quét mã QR trên xe {fault.replacementVehicleId} để nhận xe.</Notice>}
     {error && <Notice tone="danger" title="Chưa nhận được xe">{error}{reservation.status === 'EXPIRED' && <> <Link to="/student/trips" className="font-semibold underline">Xem phiếu</Link></>}</Notice>}
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_400px]">
       <section className="rounded-2xl bg-[#1d3a35] p-6">
@@ -96,8 +108,12 @@ export default function PickupPage() {
           <p className="text-sm font-semibold">Kiểm tra đúng mã xe</p>
           <p className="mt-1 text-sm leading-6">Chỉ xác nhận khi mã xe khớp với đặt trước của bạn. Nếu xe khác mã, hãy báo Operator.</p>
         </div>
-        <Button icon={<Check size={16} />} disabled={!scanned.trim()} onClick={confirm}>Xác nhận nhận xe</Button>
+        <Button icon={<Check size={16} />} disabled={!scanned.trim()} onClick={() => confirm()}>Xác nhận nhận xe</Button>
+        <button type="button" onClick={report} className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[#e9c98f] bg-white px-4 py-3 text-sm font-semibold text-[#946013] hover:bg-[#fffaf0]"><TriangleAlert size={16} /> Báo lỗi xe</button>
         <Button variant="outline" onClick={() => navigate('/student/trips')}>Quay lại phiếu đặt xe</Button>
+        <DemoPanel title="Bảng mô phỏng khóa xe">
+          <DemoButton disabled={!scanned.trim()} onClick={() => confirm(false)}>Mở khóa lỗi</DemoButton>
+        </DemoPanel>
       </aside>
     </div>
   </div>

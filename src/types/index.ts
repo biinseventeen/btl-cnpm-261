@@ -71,6 +71,8 @@ export interface ChargingRequest {
   battery: number
   status: ChargingRequestStatus
   createdAt: string
+  chargingStartedAt?: string
+  chargingStartBattery?: number
   scheduledStart?: string
   chargingPointId?: string
   // Private EV requests (source STUDENT): vehicleId holds the PrivateEV evId
@@ -233,6 +235,8 @@ export interface SimulationRecommendation {
   minDestinationFree?: number
   status: 'PROPOSED' | 'APPLIED' | 'STALE'
   staleReason?: string
+  // Set when only part of the recommendation could be applied (TC-RES-11)
+  appliedNote?: string
   decidedAt?: string
 }
 export interface SimulationRun {

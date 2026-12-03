@@ -1,5 +1,5 @@
 // Presentation helpers for the Vehicle Journey screens.
-import type { ReserveVehicleResult, ReturnVehicleResult, PickUpResult } from '../../store/vehicleJourneySlice'
+import type { ReserveVehicleResult, ReturnWithLockResult, PickUpWithUnlockResult } from '../../store/vehicleJourneySlice'
 
 // Distance from the student's campus position and marker position on the illustrated map (percent)
 export const hubGeo: Record<string, { distance: number; x: number; y: number }> = {
@@ -20,20 +20,22 @@ export const reserveErrorText: Record<Exclude<ReserveVehicleResult, { ok: true }
   ACTIVE_RESERVATION_EXISTS: 'Bạn đang có một phiếu đặt xe hoặc chuyến đi chưa kết thúc.',
 }
 
-export const pickUpErrorText: Record<Exclude<PickUpResult, { ok: true }>['reason'], string> = {
+export const pickUpErrorText: Record<Exclude<PickUpWithUnlockResult, { ok: true }>['reason'], string> = {
   NOT_FOUND: 'Không tìm thấy phiếu đặt xe.',
   NOT_OWNER: 'Phiếu này không thuộc tài khoản của bạn.',
-  INVALID_STATE: 'Phiếu không còn ở trạng thái chờ nhận xe.',
+  INVALID_STATE: 'Phiếu không còn ở trạng thái chờ nhận xe, hoặc xe vừa được Operator chuyển sang bảo trì hay điều phối. Hãy chọn xe khác.',
   EXPIRED: 'Phiếu đã hết hạn giữ xe 15 phút.',
   QR_MISMATCH: 'Mã QR không khớp với xe bạn đã đặt.',
+  UNLOCK_FAILED: 'Không mở được khóa, vui lòng quét lại.',
 }
 
-export const returnErrorText: Record<Exclude<ReturnVehicleResult, { ok: true }>['reason'], string> = {
+export const returnErrorText: Record<Exclude<ReturnWithLockResult, { ok: true }>['reason'], string> = {
   NOT_FOUND: 'Không tìm thấy chuyến đi.',
   NOT_OWNER: 'Chuyến đi không thuộc tài khoản của bạn.',
   INVALID_STATE: 'Chuyến đi đã kết thúc.',
   HUB_NOT_FOUND: 'Không tìm thấy Hub đích.',
   HUB_FULL: 'Hub này đã hết chỗ, hãy chọn Hub khác còn chỗ.',
+  LOCK_NOT_CLOSED: 'Khóa chốt chưa đóng, hãy kiểm tra rồi thử lại.',
 }
 
 export const formatElapsed = (milliseconds: number) => {

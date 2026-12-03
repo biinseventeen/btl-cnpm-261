@@ -27,8 +27,9 @@ describe('hàng đợi sạc', () => {
       { ...base, requestId: 'A', vehicleId: 'A', battery: 10, batteryVerified: false },
       { ...base, requestId: 'B', vehicleId: 'B', battery: 15, batteryVerified: true },
       { ...base, requestId: 'C', vehicleId: 'C', battery: 15, batteryVerified: true, createdAt: new Date(Date.now() - 60000).toISOString() },
+      { ...base, requestId: 'D', vehicleId: 'D', battery: 60, batteryVerified: true, createdAt: new Date(Date.now() - 120000).toISOString() },
     ]
-    expect(orderChargingQueue(requests, []).map((item) => item.requestId)).toEqual(['C', 'B', 'A'])
+    expect(orderChargingQueue(requests, []).map((item) => item.requestId)).toEqual(['C', 'B', 'D', 'A'])
   })
 
   it('điều chỉnh thủ công bắt buộc có lý do và được ghi audit', () => {
@@ -75,7 +76,7 @@ describe('điều phối xe', () => {
     const ids = eligibleAt('H2')
     expect(S().createDispatchOrder({ sourceHubId: 'H2', destinationHubId: 'H2', vehicleIds: ids.slice(0, 1) })).toEqual({ ok: false, reason: 'SAME_HUB' })
     expect(S().createDispatchOrder({ sourceHubId: 'H2', destinationHubId: 'H5', vehicleIds: ids.slice(0, ids.length - DISPATCH_RULES.minSourceStock + 1) })).toEqual({ ok: false, reason: 'BELOW_MIN_STOCK' })
-    expect(S().createDispatchOrder({ sourceHubId: 'H2', destinationHubId: 'H3', vehicleIds: ids.slice(0, 1) })).toEqual({ ok: false, reason: 'DESTINATION_FULL' })
+    expect(S().createDispatchOrder({ sourceHubId: 'H2', destinationHubId: 'H3', vehicleIds: ids.slice(0, 1) })).toEqual({ ok: false, reason: 'DESTINATION_FULL', maxFeasible: 0 })
     expect(S().createDispatchOrder({ sourceHubId: 'H2', destinationHubId: 'H5', vehicleIds: ['SM-011'] })).toEqual({ ok: false, reason: 'VEHICLE_NOT_ELIGIBLE', vehicleIds: ['SM-011'] })
   })
 
@@ -110,7 +111,11 @@ const MIN = 60 * 1000
 const advance = (minutes: number) => vi.setSystemTime(Date.now() + minutes * MIN)
 // The app sends vehicle heartbeats every 5 seconds (demo clock); step minute by minute to keep them alive
 const advanceLive = (minutes: number) => {
-  for (let step = 0; step < minutes; step += 1) { advance(1); S().tickVehicleTelemetry() }
+  for (let step = 0; step < minutes; step += 1) {
+    advance(1)
+    S().tickVehicleTelemetry()
+    S().tickChargingProgress()
+  }
 }
 const inMinutes = (minutes: number) => new Date(Date.now() + minutes * MIN).toISOString()
 const submitPrivate = (desiredStartMinutes: number, desiredEndMinutes = desiredStartMinutes + 90) => {
@@ -118,6 +123,42 @@ const submitPrivate = (desiredStartMinutes: number, desiredEndMinutes = desiredS
   if (!result.ok) throw new Error(result.reason)
   return result.requestId
 }
+
+describe('tiến độ phiên sạc', () => {
+  it('tăng pin xe dùng chung theo thời gian và công suất cổng', () => {
+    expect(S().scheduleChargingRequest('CR-001', 'CP-H2-01').ok).toBe(true)
+    expect(S().startCharging('CR-001').ok).toBe(true)
+
+    advanceLive(2)
+
+    // CP-H2-01 is 11 kW, so the rate is scaled from the 7.4 kW baseline.
+    expect(request('CR-001')).toMatchObject({ status: 'CHARGING', battery: 15.7, batteryVerified: true })
+    expect(vehicle('SM-019')).toMatchObject({ battery: 15.7, status: 'PENDING_CHARGING' })
+    expect(point('CP-H2-01').status).toBe('CHARGING')
+  })
+
+  it('cập nhật pin và telemetry của xe cá nhân trong phiên sạc', () => {
+    const id = submitPrivate(0)
+    expect(S().scheduleChargingRequest(id, 'CP-H1-01').ok).toBe(true)
+    expect(S().startCharging(id).ok).toBe(true)
+
+    advanceLive(2)
+
+    expect(request(id)).toMatchObject({ status: 'CHARGING', battery: 37.5, batteryVerified: true })
+    expect(S().privateEVs.find((ev) => ev.evId === 'PE-021')?.battery).toBe(37.5)
+  })
+
+  it('automatically stops a session at 95%, releases the point, and returns a healthy fleet vehicle to service', () => {
+    expect(S().scheduleChargingRequest('CR-001', 'CP-H2-01').ok).toBe(true)
+    expect(S().startCharging('CR-001').ok).toBe(true)
+
+    advanceLive(60)
+
+    expect(request('CR-001')).toMatchObject({ status: 'FULFILLED', battery: 95, batteryVerified: true })
+    expect(vehicle('SM-019')).toMatchObject({ status: 'AVAILABLE', battery: 95 })
+    expect(point('CP-H2-01')).toMatchObject({ status: 'AVAILABLE', vehicleId: undefined })
+  })
+})
 
 describe('lập lịch theo thiết kế (UC-RES-03)', () => {
   it('gửi yêu cầu không gán cổng; bộ lập lịch gán cổng công suất cao nhất cùng Hub', () => {
@@ -153,13 +194,21 @@ describe('lập lịch theo thiết kế (UC-RES-03)', () => {
   })
 
   it('ước tính giờ bắt đầu: Hub còn cổng trống bắt đầu ngay, H3 phải chờ cổng đang sạc', () => {
-    // SM-048 (55%) vừa cắm vào CP-H3-02 7,4 kW: cần (100 - 55) × 0,8 = 36 phút
+    // SM-048 (55%) reaches the 95% auto-stop target in 32 minutes at 7.4 kW.
     useMobilityStore.setState((state) => ({ chargingRequests: state.chargingRequests.map((item) => item.requestId === 'CR-007' ? { ...item, scheduledStart: inMinutes(0) } : item) }))
     const id = submitPrivate(30)
     const starts = estimateChargingStarts(S().chargingRequests, S().chargingQueueOrder, S().chargingPoints)
     expect(starts.get('CR-001')).toBe(inMinutes(0))
-    expect(starts.get('CR-005')).toBe(inMinutes(36))
+    expect(starts.get('CR-005')).toBe(inMinutes(32))
     expect(starts.get(id)).toBe(inMinutes(30)) // không sớm hơn giờ sinh viên mong muốn
+  })
+})
+
+describe('ước tính giờ bắt đầu khi cổng còn bận', () => {
+  it('cổng vẫn đang sạc quá thời lượng dự kiến không được coi là trống ngay', () => {
+    // CR-007 trên CP-H3-02 bắt đầu 45 phút trước, theo tốc độ demo lẽ ra đã xong nhưng cổng vẫn CHARGING
+    const start = new Date(estimateChargingStarts(S().chargingRequests, S().chargingQueueOrder, S().chargingPoints).get('CR-005')!).getTime()
+    expect(start - Date.now()).toBeGreaterThanOrEqual(5 * 60 * 1000)
   })
 })
 
@@ -246,18 +295,44 @@ describe('điều phối: tới Hub đích và khuyến nghị (UC-RES-02)', () 
     expect(S().dispatchOrders.at(-1)).toMatchObject({ origin: 'SIMULATION', vehicleIds: ids })
   })
 
-  it('khuyến nghị ưu tiên sạc áp dụng tất cả hoặc không gì cả', () => {
+  it('khuyến nghị ưu tiên sạc đã cũ: bỏ yêu cầu hỏng, áp dụng phần còn lại (TC-RES-11)', () => {
     const recommendation: SimulationRecommendation = {
       recommendationId: 'KN-2', kind: 'CHARGING_PRIORITY', title: '', description: '', precheck: '', status: 'PROPOSED',
       destinationHubId: 'H2', requestIds: ['CR-001', 'CR-003'],
     }
     S().setVehicleTelemetry('SM-011', { faultCode: 'ERR-BAT-09' })
-    expect(S().applyChargingPriorityRecommendation(recommendation).status).toBe('STALE')
-    expect(request('CR-001').status).toBe('WAITING')
-    S().setVehicleTelemetry('SM-011', { faultCode: null })
-    expect(S().applyChargingPriorityRecommendation(recommendation)).toEqual({ status: 'APPLIED', scheduledRequestIds: ['CR-001', 'CR-003'] })
+    const partial = S().applyChargingPriorityRecommendation(recommendation)
+    expect(partial).toMatchObject({ status: 'APPLIED', scheduledRequestIds: ['CR-001'] })
+    expect(partial.status === 'APPLIED' && partial.note).toContain('SM-011')
     expect(request('CR-001')).toMatchObject({ status: 'SCHEDULED', chargingPointId: 'CP-H2-01' })
     expect(point('CP-H2-01')).toMatchObject({ status: 'ASSIGNED', vehicleId: 'SM-019' })
+    expect(request('CR-003').status).toBe('WAITING')
+    expect(request('CR-003').chargingPointId).toBeUndefined()
+  })
+
+  it('khuyến nghị ưu tiên sạc STALE và không đổi gì khi không còn yêu cầu nào hợp lệ', () => {
+    const recommendation: SimulationRecommendation = {
+      recommendationId: 'KN-3', kind: 'CHARGING_PRIORITY', title: '', description: '', precheck: '', status: 'PROPOSED',
+      destinationHubId: 'H2', requestIds: ['CR-003'],
+    }
+    S().setVehicleTelemetry('SM-011', { faultCode: 'ERR-BAT-09' })
+    const pointsBefore = S().chargingPoints
+    expect(S().applyChargingPriorityRecommendation(recommendation).status).toBe('STALE')
+    expect(S().chargingPoints).toBe(pointsBefore)
+    S().setVehicleTelemetry('SM-011', { faultCode: null })
+    expect(S().applyChargingPriorityRecommendation(recommendation)).toEqual({ status: 'APPLIED', scheduledRequestIds: ['CR-003'], note: undefined })
+  })
+
+  it('Hub đích mất chỗ giữa lúc kiểm tra và xác nhận: trả số xe tối đa còn khả thi, không đổi gì (TC-RES-13)', () => {
+    const ready = eligibleAt('H2')
+    const free = 2
+    useMobilityStore.setState((state) => ({ hubs: state.hubs.map((item) => item.hubId === 'H5' ? { ...item, occupiedSlots: item.totalSlots - item.heldSlots - item.incomingReserved - free } : item) }))
+    const vehiclesBefore = S().vehicles
+    const incomingBefore = hub('H5').incomingReserved
+    const result = S().createDispatchOrder({ sourceHubId: 'H2', destinationHubId: 'H5', vehicleIds: ready.slice(0, 4) })
+    expect(result).toEqual({ ok: false, reason: 'DESTINATION_FULL', maxFeasible: free })
+    expect(S().vehicles).toBe(vehiclesBefore)
+    expect(hub('H5').incomingReserved).toBe(incomingBefore)
   })
 
   it('lệnh quá ETA + 30 phút được đánh dấu quá hạn', () => {

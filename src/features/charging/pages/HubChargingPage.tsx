@@ -8,6 +8,7 @@ import { formatTime } from '../../../lib/format'
 import { pointStatusView, vehicleStatusView } from '../../../lib/labels'
 import { useNow } from '../../../lib/useNow'
 import ResourceTabs from '../components/ResourceTabs'
+import { chargingFailureText } from '../messages'
 
 const PAGE = 12
 const clock = (iso: string) => { const date = new Date(iso); return `${formatTime(iso)}:${String(date.getSeconds()).padStart(2, '0')}` }
@@ -109,7 +110,7 @@ export default function HubChargingPage() {
               <td><Pill tone={pointStatusView[point.status].tone}>{pointStatusView[point.status].label}</Pill></td>
               <td className="text-[#5f716c]">{point.status === 'ERROR' ? '—' : point.status === 'CHARGING' ? point.powerKw : 0}</td>
               <td className="space-x-2 whitespace-nowrap text-right">
-                {action && <button type="button" onClick={() => { const result = action.run(); setMessage(result.ok ? { tone: 'success', text: action.done } : { tone: 'danger', text: 'Thao tác không hợp lệ với trạng thái hiện tại.' }) }} className="text-xs font-semibold text-[#087f6a] hover:underline">{action.label}</button>}
+                {action && <button type="button" onClick={() => { const result = action.run(); setMessage(result.ok ? { tone: 'success', text: action.done } : { tone: 'danger', text: `${point.chargingPointId}: ${chargingFailureText(result)}` }) }} className="text-xs font-semibold text-[#087f6a] hover:underline">{action.label}</button>}
                 {point.status !== 'ERROR' && <button type="button" onClick={() => { const id = reportFault(point.chargingPointId); if (id) setMessage({ tone: 'danger', text: `${point.chargingPointId} chuyển sang Lỗi, đã tạo sự cố ${id}. Yêu cầu đang dùng cổng được đưa lại hàng đợi.` }) }} className="text-xs font-semibold text-[#b42318] hover:underline">Báo lỗi</button>}
               </td>
             </tr>
